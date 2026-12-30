@@ -276,9 +276,14 @@ class Collection(internal val folder: File) {
         } finally { pending.deleteRecursively() }
     }
 
-    private class Part(val path:String,val source:File,val size:Long,val hash:String) {
+    // A companion already on the camera has no phone source. It can guard
+    // a return, but can never be passed to copy() as a writable part.
+    private open class Expected(val path:String,val size:Long,val hash:String) {
         val key=path.uppercase(java.util.Locale.ROOT)
         val base=key.substringAfterLast('/').substringBeforeLast('.')
+    }
+
+    private class Part(path:String,val source:File,size:Long,hash:String):Expected(path,size,hash) {
 
         // Verify the private original again, including bytes after the point
         // where the transfer was canceled. Never buffer a movie in memory.
@@ -338,7 +343,7 @@ class Collection(internal val folder: File) {
             drive.delete(file)
         }
 
-        fun recheck(part:Part,checkActive:()->Unit) {
+        fun recheck(part:Expected,checkActive:()->Unit) {
             checkActive()
             val file=known.getValue(part.key)
             check(drive.open(file).use { transfer(it,null,part.size) { checkActive() } }==part.hash) {
@@ -384,7 +389,7 @@ class Collection(internal val folder: File) {
             return true
         }
 
-        fun copy(part:Part,shot:List<Part>,checkActive:()->Unit) {
+        fun copy(part:Part,shot:List<Expected>,checkActive:()->Unit) {
             checkActive()
             verify()
             checkActive()
@@ -535,6 +540,29 @@ class Collection(internal val folder: File) {
         return matched
     }
 
+    // Automatic RAW moves can leave both the JPEG and its capture record
+    // exclusively on the camera. A shared file number is never sufficient.
+    private fun movedCompanions(card:Card,raw:Item,active:()->Unit):List<Expected> {
+        val jpeg=card.index["DCIM/${raw.file.base}.JPG"] ?: return emptyList()
+        // GallerySources preserves the drive ID for pre-link originals.
+        if(jpeg.type!=MediaType.PHOTO || jpeg.size<=0 ||
+            listOfNotNull(card.drive.id,card.link).none { it.toByteArray().sha256()==raw.source }) return emptyList()
+        val hash=card.drive.open(jpeg).use { transfer(it,null,jpeg.size) { active() } }
+        if(!privacy.movedPair(raw.digest,hash)) return emptyList()
+        confirmRaw(raw,raw.digest,active)
+        val photo=card.mediaItem(jpeg,raw.source)
+        val guards=mutableListOf(Expected(jpeg.path,jpeg.size,hash))
+        val record=card.index[jpeg.capturePath]
+        if(record!=null) {
+            val data=photo.captureBytes() ?: return emptyList()
+            val shot=Capture.fromRecord(data,jpeg.size) ?: return emptyList()
+            if(!shot.withRaw || shot.target!=BuildFamily.EARLY) return emptyList()
+            guards.add(Expected(record.path,record.size,data.sha256()))
+        }
+        if(verifiedPairs(listOf(raw,photo),active)[raw.key]!=photo) return emptyList()
+        return guards
+    }
+
     /** Return a missing original only. Companion sidecars travel with the JPEG. No firmware path can enter. */
     fun returnTo(card: Card, items: List<Item>, releases: ReleaseIndex,
                  checkActive:()->Unit={}):Int {
@@ -569,7 +597,9 @@ class Collection(internal val folder: File) {
         val drive=fresh.drive
         // Preflight every conflict before creating anything. An identical
         // earlier copy or one completed part of a pair is safe to resume.
-        val expected=parts.associateBy { it.key }
+        val guards=shots.values.mapNotNull { it.singleOrNull() }
+            .filter { it.type==MediaType.RAW }.flatMap { movedCompanions(fresh,it,checkActive) }
+        val expected=(parts+guards).associateBy { it.key }
         val done=hashSetOf<String>()
         for(other in fresh.files) {
             if(other.cameraNumber !in shots || other.key.startsWith("SPIDCIM/") ||
@@ -582,7 +612,7 @@ class Collection(internal val folder: File) {
             }
             done.add(other.key)
         }
-        val missing=expected.filterKeys { it !in done }.values
+        val missing=parts.filter { it.key !in done }
         val privateHashes=items.map { it.digest }.toSet().filter { hash ->
             privacy.imported(fresh,hash)
             hash in privacy.load()
@@ -594,7 +624,7 @@ class Collection(internal val folder: File) {
         // interrupted copy or a previous transfer skipped identical photos.
         for(hash in privateHashes) batch.marker(hash,privacy.file(hash),true,checkActive)
         // Each validated shot contains at most one JPEG, RAW and record.
-        val byShot=parts.groupBy { it.base }
+        val byShot=expected.values.groupBy { it.base }
         for(part in missing.sortedBy { it.path.startsWith("DCIM/",true) })
             batch.copy(part,byShot.getValue(part.base),checkActive)
         // New files already passed a full read after rename. Only skipped

@@ -1,4 +1,4 @@
-# Android preview 0.1.0-alpha07
+# Android preview 0.1.0-alpha08
 
 **You can try the gallery and film simulation editor without installing anything on the camera.** Android 8 or later is required. USB camera access needs a phone with USB host support, a data cable and permission to use the drive.
 
@@ -6,7 +6,13 @@ This Android preview includes the experimental 0.3.14-dev card extension. Updati
 
 **First installation or restoration can leave the camera unable to start.** The only intended hardware is SP140A with display ID 0x9109. A first installation can only verify these components after the internal rewrite. Even a camera with the intended components can fail. The [physical tests](COVERAGE.md#hybrid-program-preparation) include a supervised return to Kodak v008 and a successful Hackmera reinstall on the same previously modified camera. We have no first installation result for an untouched factory camera. A successful copy cannot prove startup or guarantee that a computer or card will be able to recover the camera.
 
-## New in alpha07
+## Fixed in alpha08
+
+**Copy to camera** can now return an automatically moved RAW when its original JPEG is still on the same card. Alpha07 could mistake that JPEG for a different shot using the same number. Hackmera verifies the pair and copies only the missing RAW. The JPEG and its capture settings stay unchanged.
+
+To keep the RAW on the card after reconnecting, turn off [Move RAWs to this phone](../README.md#automatic-sync). This fix needs only the Android app update.
+
+## Earlier additions in alpha07
 
 - **[Remote](../README.md#remote-control)** opens Quick settings and Gallery on 0.3.11-dev or later. Version 0.3.12-dev handles gaps in file numbering. With 0.3.13-dev you can hold Play for flash in Photo, tap Play for Gallery in Video and press Shutter to close Quick settings. A Fairphone 6 showed the correct paused state, resumed playback and stopped at the thumbnail.
 - **Switch to files** at SELECT MODE asks the camera to leave Remote and connect its drive without unplugging. This worked on one Fairphone 6 with 0.3.13-dev. On 0.3.14-dev we left the camera idle at the menu for about three minutes before opening Remote. The same phone then switched to storage without a camera button press. If the camera display is dark at SELECT MODE, tap Up on the camera to wake it. If Android doesn’t see the drive, unplug and reconnect once from the menu.
@@ -41,7 +47,7 @@ The [Remote connection guide](../README.md#remote-control) waits for file transf
 
 ## Trying the app
 
-1. If you have the signed `Hackmera-0.1.0-alpha07.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
+1. If you have the signed `Hackmera-0.1.0-alpha08.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
 2. Open the app and explore the editor. Plug in a camera to try the gallery. Grant USB access and choose the camera drive if prompted.
 3. For testing, keep a separate copy of the media. Export anything important from private app storage before changing app builds. The release signature differs from a local debug build. Android will reject an in-place replacement signed with a different key. Uninstalling or clearing app storage deletes private copies, transfer receipts and saved settings. Finish pending transfers first.
 
@@ -51,7 +57,7 @@ From the same directory as the APK and its checksum file, run the following comm
 
 ```sh
 sha256sum -c SHA256SUMS
-"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha07.apk
+"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha08.apk
 ```
 
 A valid signature alone does not identify the publisher. Compare the printed SHA-256 certificate fingerprint with the expected release fingerprint below.
@@ -73,7 +79,7 @@ The resulting `app/build/outputs/apk/release/app-release-unsigned.apk` needs a l
 For an independent check, use a sibling [hackmera-firmware](https://github.com/ctrlaltjakub/hackmera-firmware) checkout matching 0.3.14-dev. Follow **Verify the three Android package assets** in its `hybrid/README.md`. Run this from the matching Android source tree on Linux, using the signed APK.
 
 ```sh
-python3 tools/check-package.py Hackmera-0.1.0-alpha07.apk ../hackmera-firmware \
+python3 tools/check-package.py Hackmera-0.1.0-alpha08.apk ../hackmera-firmware \
   --build-tools "$ANDROID_HOME/build-tools/36.1.0" --signed
 ```
 

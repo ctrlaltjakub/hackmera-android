@@ -1,5 +1,15 @@
 # Port and verification checklist
 
+## Alpha08 RAW returns and image comparison
+
+On a Fairphone 6 with one 32 GB card, a restricted development build automatically moved one backed-up RAW into an empty private library. It left the JPEG and capture record on the camera. The restriction selected a single test RAW by card identity, path, length and content. The public app has no such test selection. Enabling automatic moves applies to all eligible RAWs.
+
+The alpha07 return code rejected the matching JPEG when the phone only had the RAW. The alpha08 code copied the missing RAW back and verified that a second request needed no copy. Tests also cover a different camera link, a missing move receipt, conflicting movie and photo numbers, and a JPEG or capture record changed while the temporary RAW is being written.
+
+A separate playback check developed a synthetic chart on the phone and saved it as a 720 × 960 portrait JPEG. The camera showed the chart with the correct rotation, took another photo and reopened the chart. On 0.3.14-dev, the first normal cable reconnection from both a movie thumbnail and a still image reached storage in two separate runs. These results cover one phone, camera and card.
+
+We compared two distinct real captures using the same custom simulation at 960 × 720. The app’s native processing code and the 0.3.14-dev ARM module running in an emulator agreed byte for byte after RAW development and again after applying the simulation. After bilinear scaling to 1440 × 1080, the app render differed from the camera JPEG by an average of 2.17 levels per RGB channel out of 255, or 1.92 outside the camera’s date stamp area. This compares the render before Android JPEG compression. Other simulations and sizes were outside this check. A capture whose JPEG length disagreed with its record was excluded.
+
 ## Alpha07 gallery and backups
 
 On the Fairphone 6 a rotated test RAW kept its orientation after leaving and reopening the photo. The tester restored its original orientation, used **Delete RAW only** on the phone and restored the individual photo from **Recently deleted**. The private file matched the pre-deletion digest, and the automatic import exclusion for it was cleared.
@@ -43,7 +53,7 @@ The alpha06 build used the 0.3.8-dev card assets. Local unit and integration che
 
 The Android 8 tests reproduced taps blocked by an earlier success message above the new selection tray. Selection now dismisses that message. The tests check the message and tap locations. The Studio test catches a stale previous-photo action after swiping. In synthetic gallery checks we opened the Android share chooser without sending anything, reviewed portrait and landscape layouts, selected three RAW photos and reopened a developed JPEG with its recorded simulation.
 
-Physical verification remains necessary for USB attachment detection, removing a camera RAW after a verified phone copy, and the camera’s playback of a returned JPEG. Start with disposable photos. Keep an independent backup and leave automatic moves off until ready to test.
+At alpha06, physical checks remained for USB attachment, automatic RAW moves and playback of a returned JPEG. See the later results above. Use disposable photos and keep an independent backup when testing.
 
 ## Local alpha05 checks
 

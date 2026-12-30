@@ -705,6 +705,115 @@ class MediaDeletionTest {
         for((name,bytes) in remaining) assertArrayEquals(bytes,drive.root.resolve(name).readBytes())
     }
 
+    @Test fun automaticallyMovedRawReturnsBesideItsCameraJpegWithoutImportingTheJpeg() {
+        val drive=paired()
+        drive.put("HMLINK.ID","Hackmera 12345678-1234-4234-8234-123456789abc".toByteArray())
+        val moved=move(drive.card())
+        assertNull(moved.failure)
+        assertEquals(listOf(raw),moved.removed.map { it.file.path })
+        assertFalse(drive.root.resolve(raw).exists())
+        val original=drive.card()
+        val phone=Collection(library.folder)
+        val saved=phone.scan().single()
+        assertEquals(raw,saved.file.path)
+        assertTrue(phone.privacy.movedPair(saved.digest,pixels.sha256()))
+        assertEquals(1,phone.returnTo(original,listOf(saved),releases))
+        val returned=drive.card()
+        assertEquals(original.index.keys+raw,returned.index.keys)
+        assertEquals(0,phone.returnTo(returned,listOf(saved),releases))
+        assertEquals(returned.index,drive.card().index)
+        for(path in listOf(jpg,hmr)) assertEquals(original.index[path],returned.index[path])
+        assertArrayEquals(pixels,drive.root.resolve(jpg).readBytes())
+        assertArrayEquals(record(),drive.root.resolve(hmr).readBytes())
+        assertArrayEquals(dng,drive.root.resolve(raw).readBytes())
+        assertArrayEquals(dng,phone.scan().single().local!!.readBytes())
+    }
+
+    @Test fun movedRawRecognizesTheSameDriveAfterItsFirstSettingsLink() {
+        val drive=paired()
+        assertEquals(1,move(drive.card()).removed.size)
+        val saved=library.scan().single()
+        drive.put("HMLINK.ID","Hackmera 12345678-1234-4234-8234-123456789abc".toByteArray())
+        val linked=drive.card()
+        assertNotNull(linked.link)
+        assertEquals(1,library.returnTo(linked,listOf(saved),releases))
+        assertArrayEquals(dng,drive.root.resolve(raw).readBytes())
+        assertArrayEquals(pixels,drive.root.resolve(jpg).readBytes())
+    }
+
+    @Test fun returningAMovedRawRequiresTheSameSourceAndRecordedPairWithNoOtherOccupants() {
+        val drive=paired()
+        val link="Hackmera 12345678-1234-4234-8234-123456789abc"
+        val marker=drive.put("HMLINK.ID",link.toByteArray())
+        val unpaired=Collection(folder.newFolder())
+        unpaired.import(drive.card().item(raw))
+        assertEquals(1,move(drive.card()).removed.size)
+        fun refused(phone:Collection=library) {
+            val card=drive.card()
+            val files=card.files.associate { it.path to drive.root.resolve(it.path).readBytes() }
+            val saved=phone.scan().single()
+            assertThrows(IllegalArgumentException::class.java) {
+                phone.returnTo(card,listOf(saved),releases)
+            }
+            assertEquals(card.index,drive.card().index)
+            for((path,bytes) in files) assertArrayEquals(bytes,drive.root.resolve(path).readBytes())
+            assertArrayEquals(dng,saved.local!!.readBytes())
+        }
+        refused(unpaired)
+        marker.writeText(link.dropLast(1)+"d")
+        refused()
+        marker.writeText(link)
+        drive.root.resolve(jpg).replaceLastByte()
+        refused()
+        drive.put(jpg)
+        drive.put(hmr,record(2))
+        refused()
+        drive.put(hmr,record())
+        for(path in listOf("DCIM/MOVI0001.AVI","VIDEO/VID0001.MP4","RAW/PICT0001.R10","DCIM/PICT0001.JPEG")) {
+            val extra=drive.put(path)
+            refused()
+            assertTrue(extra.delete())
+        }
+    }
+
+    @Test fun changedJpegOrRecordDuringMovedRawStagingPreventsPublication() {
+        for(path in listOf(jpg,hmr)) {
+            val drive=paired()
+            assertEquals(1,move(drive.card()).removed.size)
+            val saved=library.scan().single()
+            // Preserve the name, length and timestamp. Even the replacement
+            // HMR is valid and describes the same recipe with a different battery.
+            val replacement=if(path==jpg) pixels.copyOf().apply { this[lastIndex]=1 }
+                else record().apply {
+                    this[96]=1
+                    ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN).putInt(4,checksum(this,8))
+                }
+            var changed=false
+            val racing=object:Drive by drive {
+                override fun writeNew(file:Entry,write:(java.io.OutputStream)->Unit) {
+                    drive.writeNew(file,write)
+                    assertTrue(file.key.startsWith("RAW/") && file.ext=="TMP")
+                    assertArrayEquals(dng,drive.root.resolve(file.path).readBytes())
+                    val companion=drive.root.resolve(path)
+                    val time=companion.lastModified()
+                    companion.writeBytes(replacement)
+                    assertTrue(companion.setLastModified(time))
+                    changed=true
+                }
+                override fun rename(file:Entry,name:String):Entry=throw AssertionError("Unexpected publication of $name")
+            }
+            val reviewed=inspect(racing,releases)
+            assertThrows(IllegalStateException::class.java) {
+                library.returnTo(reviewed,listOf(saved),releases)
+            }
+            assertTrue(path,changed)
+            assertFalse(drive.root.resolve(raw).exists())
+            for(other in listOf(jpg,hmr)) assertEquals(reviewed.index[other],drive.card().index[other])
+            assertArrayEquals(replacement,drive.root.resolve(path).readBytes())
+            assertArrayEquals(dng,saved.local!!.readBytes())
+        }
+    }
+
     @Test fun automaticMoveSkipsDeletedRawAndVerifiesPreviouslyImportedBytes() {
         val drive=paired()
         val card=drive.card()

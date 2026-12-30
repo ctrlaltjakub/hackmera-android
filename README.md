@@ -2,7 +2,7 @@
 
 A native, offline-first camera library, film simulation editor and card manager for the Charmera. Independent of Kodak, RETO and Generalplus.
 
-**Android preview 0.1.0-alpha07.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
+**Android preview 0.1.0-alpha08.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
 
 **First installation can permanently disable the camera.** First installation on an untouched factory camera remains untested. A Fairphone 6 restored Kodak v008 on one previously modified camera in a supervised test. The live previews in Photo and Video both worked after restart. We then reinstalled Hackmera on that same camera and confirmed live Photo. We also tested card updates and Remote through 0.3.14-dev on that camera. Read the [installation risks and recovery limits](docs/ORIGINAL.md#experimental-first-installation) before preparing a card.
 
@@ -25,6 +25,8 @@ A verified JPEG and RAW pair shares a thumbnail. Pinch the grid to change its de
 **Share** opens Android’s share menu for one file or a selection. The receiving app gets read access to temporary copies. In the grouped view Share sends the JPEG. Switch to RAW to share the RAW files. Marked private files are blocked from this action.
 
 Tap **Select** or hold a thumbnail to choose files. **Import** saves private phone copies. **Copy to camera** returns eligible originals to a writable card without replacing a different shot. A verified JPEG and RAW pair travels together even when a filter hides one of the files. Check the transfer count before starting.
+
+If Hackmera automatically moved a RAW to your phone and left its JPEG on the card, you can copy the RAW back. Turn off **Settings → When connected → Move RAWs to this phone** to keep it on the card after reconnecting. In **Gallery → Phone**, select the RAW and choose **Copy to camera**. Hackmera checks the original pair and leaves the JPEG and its capture settings unchanged.
 
 Swipe to browse. Double-tap or pinch to zoom, then drag to pan. Tap a photo to toggle full screen. In landscape, details sit beside the image when space allows. **File details** shows exposure information and recorded settings when available. **Recorded adjustments** shows changes from the defaults at capture time. Rotating a photo also rotates its verified partner in Hackmera. **Save original**, card backups and copies back to the camera leave the image bytes unchanged.
 
