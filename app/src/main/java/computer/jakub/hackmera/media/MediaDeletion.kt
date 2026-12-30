@@ -1,0 +1,255 @@
+package computer.jakub.hackmera.media
+
+import computer.jakub.hackmera.camera.*
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.util.Collections
+import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+
+private const val CHANGED="The files changed. Reopen Gallery and review the selection."
+private const val DRIVE="The camera or card changed. Reconnect and check the drive."
+private const val PRIVATE="Choose originals in Hackmera’s private phone library."
+private const val CAMERA="Choose numbered originals on the camera’s removable card."
+
+// A display hint only. The plan must still verify ownership and every byte.
+internal val Item.canDeleteOriginal:Boolean get()=when {
+    card!=null -> local==null && returnPath.matches(file.path) && card.drive.allowsRemoval(file)
+    else -> local?.name=="original" && digest.isNotEmpty()
+}
+private fun Drive.allowsRemoval(file:Entry)=this !is AndroidDrive || removableFile(file)
+
+internal data class DeletionResult(
+    val removed:List<Item>,val records:Int,val failure:String?,private val camera:Boolean,
+    val trashed:List<DeletedOriginal> = emptyList()
+) {
+    val summary:String get()=buildString {
+        val n=removed.size
+        append(if(!camera) "Moved " else if(failure==null) "Deleted " else "Confirmed deletion of ")
+        append("$n "+(if(n==1)"original" else "originals"))
+        append(if(camera) " from the camera card." else " to Recently deleted for 30 days.")
+        if(failure!=null) append(" $failure")
+    }
+}
+
+internal fun Collection.planDeletion(
+    card:Card?,selected:List<Item>,releases:ReleaseIndex,
+    cameraItems:(Card)->List<Item> = { it.items() },rawOnly:Boolean=false,checkActive:()->Unit={}
+):MediaDeletion=MediaDeletion.prepare(this,card,selected,releases,cameraItems,rawOnly,checkActive)
+
+internal data class DeletionTarget(val item:Item,val digest:String,val record:String?,val receipts:Map<String,String>)
+
+private fun File.receiptHash():String {
+    check(Files.isRegularFile(toPath(),NOFOLLOW_LINKS) && length() in 1..8192) { PRIVATE }
+    return inputStream().use { transfer(it,null,length()) }
+}
+
+// Public gallery receipts are tiny local files containing URIs. Never open
+// or remove anything at a URI, or recursively delete a directory.
+private val receipts=setOf("item.json","public","public-1","public-2","public-3")
+internal fun Collection.privateReceipts(item:Item):Map<String,String> {
+    val dir=File(folder,(item.source+item.file.key+item.digest).toByteArray().sha256())
+    check(item.local==File(dir,"original") && item.file.token==dir.name &&
+        Files.isDirectory(folder.toPath(),NOFOLLOW_LINKS) && Files.isDirectory(dir.toPath(),NOFOLLOW_LINKS)) { PRIVATE }
+    val files=checkNotNull(dir.listFiles()) { PRIVATE }
+    val names=files.mapTo(hashSetOf()) { it.name }
+    check("original" in names && "item.json" in names && ("shot.hmr" in names)==(item.record!=null)) { CHANGED }
+    check((item.record!=null)==item.recordDigest.isNotEmpty()) { CHANGED }
+    val result=mutableMapOf<String,String>()
+    for(file in files) {
+        check(Files.isRegularFile(file.toPath(),NOFOLLOW_LINKS)) { PRIVATE }
+        if(file.name=="original" || file.name=="shot.hmr") continue
+        check(file.name in receipts) { PRIVATE }
+        result[file.name]=file.receiptHash()
+    }
+    return result
+}
+
+internal fun Collection.deletionTarget(item:Item,active:()->Unit={}):DeletionTarget {
+    active()
+    val local=if(item.card==null) privateReceipts(item) else emptyMap()
+    val hash=item.open().use { transfer(it,null,item.file.size) { active() } }
+    check(item.card!=null || item.digest==hash) { CHANGED }
+    val record=item.record?.let {
+        check(item.card?.drive?.allowsRemoval(it)!=false) { CAMERA }
+        val bytes=item.captureBytes()
+        if(bytes!=null && Capture.fromRecord(bytes,item.file.size)!=null) bytes.sha256()
+        else {
+            // Invalid records on a card have no verified owner. Leave them
+            // untouched. A damaged private receipt requires a fresh review.
+            check(item.card!=null) { CHANGED }
+            null
+        }
+    }
+    return DeletionTarget(item,hash,record,local)
+}
+
+private data class DeletionReview(val targets:List<DeletionTarget>,val inferredPairs:Boolean)
+
+private class Selection(
+    val library:Collection,val card:Card?,val items:List<Item>,
+    val releases:ReleaseIndex,val cameraItems:(Card)->List<Item>,val rawOnly:Boolean
+) {
+    private val fingerprint=card?.settingsFingerprint()
+
+    fun verifyCard(expected:Map<String,Entry>) {
+        val now=inspect(checkNotNull(card).drive,releases)
+        check(now.writable && now.settingsFingerprint()==fingerprint &&
+            now.index.size==expected.size && expected.all { (key,before) ->
+                val after=now.index[key]
+                if(before.directory) after!=null && after.directory && after.path==before.path && after.token==before.token
+                else after==before
+            }) { DRIVE }
+    }
+
+    fun review(active:()->Unit):DeletionReview {
+        active()
+        check(items.isNotEmpty()) { "Select at least one original." }
+        val all=if(card!=null) {
+            check(card.writable && card.drive.id.isNotBlank()) { CAMERA }
+            verifyCard(card.index)
+            val tokens=hashSetOf<String>()
+            check(card.index.values.all { it.token.isNotBlank() && tokens.add(it.token) }) { DRIVE }
+            cameraItems(card).also { list ->
+                check(list.size==card.media.size && list.all {
+                    it.card===card && card.index[it.file.key]==it.file && it==card.mediaItem(it.file,it.source)
+                }) { DRIVE }
+            }
+        } else library.scan(migrate=false)
+        val byKey=all.associateBy { it.key }
+        check(byKey.size==all.size) { CHANGED }
+        for(item in items) {
+            check(item.card===card && item==byKey[item.key] && item.canDeleteOriginal) {
+                if(card==null) PRIVATE else CAMERA
+            }
+        }
+        // Pair against all candidates in these groups, even if a type or
+        // date filter hid one. Never infer a partner from its number alone.
+        val groups=items.mapTo(hashSetOf()) { it.group }
+        val pairs=if(rawOnly) emptyMap() else verifiedPairs(all.filter { it.group in groups },active)
+        val expanded=linkedMapOf<String,Item>()
+        for(item in items) {
+            expanded[item.key]=item
+            pairs[item.key]?.let { expanded[it.key]=it }
+        }
+        val targets=expanded.values.map {
+            check(it.canDeleteOriginal && it.file.size>=0) { CHANGED }
+            check(!rawOnly || it.type==MediaType.RAW && it.record==null && it.recordDigest.isEmpty()) { CHANGED }
+            library.deletionTarget(it,active)
+        }
+        return DeletionReview(targets,expanded.values.any {
+            it.type==MediaType.RAW && it.key in pairs && it.file.size==LEGACY_RAW_LENGTH
+        })
+    }
+}
+
+/** One reviewed source, one confirmation. Replaying a failed plan is unsafe
+ * because a provider may have completed a delete before losing its reply. */
+internal class MediaDeletion private constructor(
+    private val selection:Selection,private val review:DeletionReview
+) {
+    private val targets=review.targets
+    val card:Card? get()=selection.card
+    val rawOnly get()=selection.rawOnly
+    val items:List<Item> = Collections.unmodifiableList(targets.map { it.item })
+    val hasInferredPairs=review.inferredPairs
+    val records=targets.count { it.record!=null }
+    val bytes=items.sumOf { it.file.size }+100L*records
+    private val used=AtomicBoolean()
+
+    companion object {
+        internal fun prepare(library:Collection,card:Card?,selected:List<Item>,releases:ReleaseIndex,
+                             cameraItems:(Card)->List<Item>,rawOnly:Boolean,active:()->Unit):MediaDeletion {
+            val originals=if(rawOnly) selected.filter { it.type==MediaType.RAW } else selected.toList()
+            val selection=Selection(library,card,originals,releases,cameraItems,rawOnly)
+            return MediaDeletion(selection,selection.review(active))
+        }
+    }
+
+    fun execute(beforePrivateDelete:(List<Item>)->Unit={},checkActive:()->Unit={}):DeletionResult =
+        remove(beforePrivateDelete,checkActive)
+
+    internal val digests get()=targets.associate { it.item.key to it.digest }
+
+    /** Check every backup before the first removal. Then reopen each one
+     * immediately before its camera original would be removed. Missing keys
+     * are intentionally skipped (e.g. a previous private deletion). */
+    internal fun executeMove(copies:Map<String,Item>,active:()->Unit,beforeErase:()->Unit,
+                             confirmed:(Int)->Unit):DeletionResult {
+        check(rawOnly && card!=null)
+        val saved=copies.toMap()
+        val byKey=targets.associateBy { it.item.key }
+        for((key,copy) in saved) {
+            val target=byKey.getValue(key)
+            check(copy.source==target.item.source && copy.file.key==target.item.file.key &&
+                copy.file.size==target.item.file.size) { CHANGED }
+            selection.library.confirmRaw(copy,target.digest,active)
+        }
+        return remove({},active,saved,beforeErase,confirmed)
+    }
+
+    private fun remove(beforePrivateDelete:(List<Item>)->Unit,checkActive:()->Unit,
+                       backups:Map<String,Item>?=null,beforeErase:()->Unit={},afterRemoval:(Int)->Unit={}):DeletionResult {
+        val camera=card
+        val removed=mutableListOf<Item>()
+        val trashed=mutableListOf<DeletedOriginal>()
+        var count=0
+        var attempted=false
+        var current=""
+        fun result(reason:String?)=DeletionResult(removed.toList(),count,reason,camera!=null,trashed.toList())
+        if(!used.compareAndSet(false,true)) return result("This selection has expired. Review it again.")
+        return try {
+            // Check the whole selection before even the first mutation.
+            check(selection.review(checkActive)==review) { CHANGED }
+            checkActive()
+            if(camera==null) beforePrivateDelete(items)
+            val remaining=camera?.index?.toMutableMap()
+            fun removeCard(file:Entry,hash:String,backup:Item?=null,confirmed:()->Unit) {
+                val drive=checkNotNull(camera).drive
+                val expected=checkNotNull(remaining)
+                current=file.name
+                checkActive()
+                selection.verifyCard(expected)
+                check(expected[file.key]==file && !file.directory && drive.allowsRemoval(file)) { DRIVE }
+                check(drive.open(file).use { transfer(it,null,file.size) { checkActive() } }==hash) { CHANGED }
+                if(backup!=null) {
+                    selection.library.confirmRaw(backup,hash,checkActive)
+                    beforeErase()
+                }
+                checkActive()
+                attempted=true
+                drive.delete(file)
+                expected.remove(file.key)
+                selection.verifyCard(expected)
+                confirmed()
+            }
+            for(target in targets) {
+                val item=target.item
+                current=item.file.name
+                checkActive()
+                if(camera!=null) {
+                    val backup=backups?.get(item.key)
+                    if(backups!=null && backup==null) continue
+                    removeCard(item.file,target.digest,backup) { removed.add(item) }
+                    if(target.record!=null) removeCard(checkNotNull(item.record),target.record) { count++ }
+                    afterRemoval(removed.size)
+                } else {
+                    check(selection.library.deletionTarget(item,checkActive)==target) { CHANGED }
+                    checkActive()
+                    attempted=true
+                    trashed.add(selection.library.trash(target))
+                    removed.add(item)
+                    if(target.record!=null) count++
+                }
+            }
+            result(null)
+        } catch(e:Exception) {
+            result(when {
+                attempted -> "Stopped at ${current.take(64)}. Only confirmed deletions are counted. Refresh Gallery before trying again."
+                e is CancellationException -> "Deletion cancelled."
+                else -> "Deletion stopped before any files were removed. Check the selection and try again."
+            })
+        }
+    }
+}

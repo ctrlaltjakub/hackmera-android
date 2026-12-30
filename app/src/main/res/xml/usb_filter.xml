@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared Generalplus USB storage identity. A hint only, never permission to write or select software. -->
+<resources>
+    <usb-device vendor-id="6975" product-id="33537"/>
+    <!-- Control-only remote. Verify the whole interface and both names before opening. -->
+    <usb-device class="255" subclass="72" protocol="1"/>
+</resources>

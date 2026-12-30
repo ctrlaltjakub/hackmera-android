@@ -1,0 +1,80 @@
+# Android preview 0.1.0-alpha07
+
+**You can try the gallery and film simulation editor without installing anything on the camera.** Android 8 or later is required. USB camera access needs a phone with USB host support, a data cable and permission to use the drive.
+
+This Android preview includes the experimental 0.3.14-dev card extension. Updating the phone app leaves camera software unchanged. The APK contains the loader, extension and hardware reader. It contains no Kodak firmware image. Read [what the hardware check can establish](ORIGINAL.md) before considering any camera software changes.
+
+**First installation or restoration can leave the camera unable to start.** The only intended hardware is SP140A with display ID 0x9109. A first installation can only verify these components after the internal rewrite. Even a camera with the intended components can fail. The [physical tests](COVERAGE.md#hybrid-program-preparation) include a supervised return to Kodak v008 and a successful Hackmera reinstall on the same previously modified camera. We have no first installation result for an untouched factory camera. A successful copy cannot prove startup or guarantee that a computer or card will be able to recover the camera.
+
+## New in alpha07
+
+- **[Remote](../README.md#remote-control)** opens Quick settings and Gallery on 0.3.11-dev or later. Version 0.3.12-dev handles gaps in file numbering. With 0.3.13-dev you can hold Play for flash in Photo, tap Play for Gallery in Video and press Shutter to close Quick settings. A Fairphone 6 showed the correct paused state, resumed playback and stopped at the thumbnail.
+- **Switch to files** at SELECT MODE asks the camera to leave Remote and connect its drive without unplugging. This worked on one Fairphone 6 with 0.3.13-dev. On 0.3.14-dev we left the camera idle at the menu for about three minutes before opening Remote. The same phone then switched to storage without a camera button press. If the camera display is dark at SELECT MODE, tap Up on the camera to wake it. If Android doesn’t see the drive, unplug and reconnect once from the menu.
+- **Camera → Saved backups** lists the three newest backups. Tap **Show all** for older archives. Review the date, size and filename before permanently removing a ZIP from this phone. Removing it leaves your camera and imported photos alone.
+- Clearing an NSFW mark after an automatic RAW move now checks the saved pair so an old mark won’t return on reconnect.
+- The gallery keeps the import status steady while you mark a photo as sensitive. The full photo opens without first flashing a thumbnail. On wider screens, Share sits beside the details. Once all the originals in view are verified on the phone, the batch import button disappears.
+- [Auto-import film simulations](../README.md#automatic-sync) is on by default. It keeps phone edits and skips previously deleted copies. Sending simulations to the camera still requires your approval.
+- The [card module](../README.md#camera-software) can copy verified changes between the two file allocation tables on supported FAT32 cards. It cannot repair existing differences. Keep an independent backup.
+
+Early alpha versions below refer to development builds. They may not have corresponding GitHub releases.
+
+## Earlier additions in alpha06
+
+- One gallery thumbnail per verified JPEG and RAW pair. Filter by favourite, camera or look, pinch the grid, scrub through months and share using Android.
+- **Delete RAW only** keeps the JPEG. **Recently deleted** keeps phone files for 30 days. Deleting on the camera is permanent.
+- **Move RAWs to this phone** is a separate opt-in. The phone copy is checked before removal from the camera. Test with backed-up photos first. Uninstalling removes private phone originals.
+- Compare looks on one RAW or test one simulation on up to 12 photos. Save versions, focus on modified controls and save developed copies together. Return JPEGs to the camera manually without overwriting existing shots.
+- Open recent photos and simulations from Camera. Review unsynced changes from the other tabs. Settings separates phone options from connected camera controls.
+
+## Earlier additions in alpha05
+
+- **Gallery** can filter by year, month, day or inclusive date range. In landscape, details and controls move beside the photo when space allows. Tap to expand the photo.
+- **Sensitive photos** can be [marked NSFW](../README.md#sensitive-photos) individually or in groups. Hackmera hides marked JPEG and RAW photos until you tap to reveal them. Videos are skipped. Phone gallery sharing is blocked by default. On Android 10 or later, confirming the mark with sharing blocked can also remove verified, unchanged copies Hackmera previously shared. Check cloud backups and other copies separately. Camera originals remain visible and unencrypted.
+- In **Simulations**, a coloured film icon shows the first letter as you type a name. You can draw an icon before saving and delete individual phone copies from the library. On camera rows, the bin opens a review before removing a copy. Landscape gives the photo or drawing more space.
+- **Settings → Appearance** offers System, Light and Dark. The book in **Camera** opens an illustrated guide to camera controls.
+
+## Features retained from earlier previews
+
+Alpha04 added the option to [allow muting the startup chime](ORIGINAL.md#startup-sound) during first installation. The original timing remains the default. Existing cameras keep their installed timing.
+
+The [Remote connection guide](../README.md#remote-control) waits for file transfers to finish before suggesting you unplug. Automatic gallery import and clock sync are separate and start off. Open [File details](../README.md#camera-and-gallery) to compare saved and source dimensions and see capture timing when recorded. Film simulations develop RAW photos. A JPEG can open its verified RAW partner.
+
+## Trying the app
+
+1. If you have the signed `Hackmera-0.1.0-alpha07.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
+2. Open the app and explore the editor. Plug in a camera to try the gallery. Grant USB access and choose the camera drive if prompted.
+3. For testing, keep a separate copy of the media. Export anything important from private app storage before changing app builds. The release signature differs from a local debug build. Android will reject an in-place replacement signed with a different key. Uninstalling or clearing app storage deletes private copies, transfer receipts and saved settings. Finish pending transfers first.
+
+## Verify the APK
+
+From the same directory as the APK and its checksum file, run the following commands. Use Android SDK Build Tools 36.1.0 or a compatible version.
+
+```sh
+sha256sum -c SHA256SUMS
+"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha07.apk
+```
+
+A valid signature alone does not identify the publisher. Compare the printed SHA-256 certificate fingerprint with the expected release fingerprint below.
+
+```
+999bb4ebe6e54a33d8418de59617bad0cfe576630f9ea2cce4d69408cb999e3e
+```
+
+## Build and inspect
+
+Use the versions in [Build and test](../README.md#build-and-test). Set `ANDROID_HOME` and install the listed SDK and NDK. Optional local camera fixtures are described in [Coverage](COVERAGE.md). Tests that need them skip when they are absent.
+
+```sh
+./gradlew testDebugUnitTest lintRelease assembleRelease
+```
+
+The resulting `app/build/outputs/apk/release/app-release-unsigned.apk` needs a local signing key for installation. Keep your key private. Your own build will have a different signature.
+
+For an independent check, use a sibling [hackmera-firmware](https://github.com/ctrlaltjakub/hackmera-firmware) checkout matching 0.3.14-dev. Follow **Verify the three Android package assets** in its `hybrid/README.md`. Run this from the matching Android source tree on Linux, using the signed APK.
+
+```sh
+python3 tools/check-package.py Hackmera-0.1.0-alpha07.apk ../hackmera-firmware \
+  --build-tools "$ANDROID_HOME/build-tools/36.1.0" --signed
+```
+
+This compares the camera modules, app assets and licence notices with the source trees. It also checks the app ID, SDK range, four native architectures, the absence of the debuggable flag and the Android signature. Compare the printed certificate fingerprint above. These checks cover packaging. Camera behavior and release test limits are documented separately in [Coverage](COVERAGE.md).

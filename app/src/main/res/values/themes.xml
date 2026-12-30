@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Hackmera" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFF2C4</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#BD0463</item>
+    </style>
+</resources>
