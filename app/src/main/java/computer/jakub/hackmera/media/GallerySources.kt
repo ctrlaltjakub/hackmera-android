@@ -3,6 +3,7 @@ package computer.jakub.hackmera.media
 import computer.jakub.hackmera.camera.Card
 import computer.jakub.hackmera.camera.Entry
 import computer.jakub.hackmera.camera.sha256
+import computer.jakub.hackmera.camera.type
 
 /** Settings sync can give an existing card its first HMLINK.ID. Keep the
  * earlier gallery identity for unchanged originals on that drive only.
@@ -27,6 +28,24 @@ internal class GallerySources(
             it.size>0 && before.index[it.key]==it
         }.map { it.signature() }.toSet()
         if(unchanged.isNotEmpty()) write(key,unchanged)
+    }
+
+    // A verified return has a new file timestamp. A RAW may even have
+    // been on the phone during firstLink while its JPEG stayed on the
+    // card. Keep these originals together across the next attachment.
+    fun verifiedReturn(before:Card,after:Card,originals:List<Item>) {
+        val key=key(after) ?: return
+        if(before.drive!==after.drive || before.settingsFingerprint()!=after.settingsFingerprint()) return
+        val prior=read(key) ?: return
+        val source=after.drive.id.toByteArray().sha256()
+        val returned=originals.mapNotNullTo(mutableSetOf()) { item ->
+            if(item.source!=source || !item.canReturnToCard) return@mapNotNullTo null
+            after.index[item.file.key]?.takeIf { it.size==item.file.size && it.type==item.type }?.signature()
+        }
+        if(prior.containsAll(returned)) return
+        // Drop obsolete timestamps instead of growing the list on each move.
+        val present=after.media.mapTo(hashSetOf()) { it.signature() }
+        write(key,prior.intersect(present)+returned)
     }
 
     fun items(card:Card):List<Item> {

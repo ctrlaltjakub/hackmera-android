@@ -2,6 +2,7 @@ package computer.jakub.hackmera
 
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.film.checksum
+import computer.jakub.hackmera.film.hex8
 import computer.jakub.hackmera.media.*
 import computer.jakub.hackmera.media.Collection
 import kotlinx.coroutines.runBlocking
@@ -739,6 +740,62 @@ class MediaDeletionTest {
         assertEquals(1,library.returnTo(linked,listOf(saved),releases))
         assertArrayEquals(dng,drive.root.resolve(raw).readBytes())
         assertArrayEquals(pixels,drive.root.resolve(jpg).readBytes())
+    }
+
+    @Test fun rawReturnedAfterFirstSettingsSyncKeepsItsPairAndReusesThePrivateCopy() {
+        val drive=paired()
+        val index=ReleaseIndex(File("src/main/assets/legacy.json").readText())
+        val prefs=Preferences(raw=true)
+        drive.put("HACK.BIN",File("src/main/assets/hybrid/v008.arm").readBytes())
+        drive.put("HACKMERA.DAT",CardFormat(emptyList(),prefs,BuildFamily.EARLY).encode())
+        val store=mutableMapOf<String,Set<String>>()
+        fun sources()=GallerySources(store::get) { key,items -> store[key]=items }
+        fun boot(session:Int):Card {
+            val applied=checksum(drive.root.resolve("HACKMERA.DAT").readBytes(),8)
+            drive.put("HACKLOG.TXT",("Hackmera ${HybridKit.VERSION} v008 at 00100100\r\n"+
+                "Link ${session.hex8()}.\r\nApplied config ${applied.hex8()}.\r\n"+
+                "Ready. Films 0. RAW support 1. Startup 0.\r\n").toByteArray())
+            val card=inspect(TestDrive(drive.root),index)
+            val bytes=ByteArray(64)
+            bytes.le().put("HLK1".toByteArray()).putInt(0x140a9109).putInt(HybridKit.BUILD.toInt())
+                .putInt(applied).putInt(session).putInt(1400).putInt(48,1)
+            bytes.le().putInt(60,checksum(bytes,0,60))
+            assertTrue(ConnectionSync.moveReady(card,true,HybridStatus.read(bytes)))
+            return card
+        }
+        fun moveOnly(card:Card)=runBlocking {
+            val result=AutoImports({emptyMap()}) { false }.moveRaw(card,sources().items(card),
+                Collection(library.folder),index,{true},{_,_->})
+            assertNull(result.failure)
+            assertEquals(listOf(raw),result.removed.map { it.file.key })
+        }
+
+        moveOnly(boot(1))
+        val saved=library.scan().single()
+        val before=inspect(drive,index)
+        assertNull(before.link)
+        assertEquals(jpg,before.media.single().key)
+        val linked=SettingsSync(index).save(before,emptyList(),prefs.copy(flash=1))
+        sources().firstLink(before,linked)
+        assertNotNull(linked.link)
+        assertNotEquals(saved.source,linked.items().single().source)
+        assertEquals(saved.source,sources().items(linked).single().source)
+
+        val target=boot(2)
+        assertEquals(1,library.returnTo(target,listOf(saved),index))
+        sources().verifiedReturn(target,inspect(target.drive,index),listOf(saved))
+        // Reopen the gallery after the return, then simulate another attachment.
+        val next=boot(3)
+        val pairs=verifiedPairs(sources().items(next))
+        moveOnly(next)
+        val copies=library.scan()
+        assertEquals(setOf(saved.digest),copies.map { it.digest }.toSet())
+        for(copy in copies) assertArrayEquals(dng,copy.local!!.readBytes())
+        assertEquals("Found ${pairs.size} paired items before the second move.",1,copies.size)
+        assertEquals(saved.local,copies.single().local)
+        assertEquals(2,pairs.size)
+        assertArrayEquals(pixels,drive.root.resolve(jpg).readBytes())
+        assertArrayEquals(record(),drive.root.resolve(hmr).readBytes())
     }
 
     @Test fun returningAMovedRawRequiresTheSameSourceAndRecordedPairWithNoOtherOccupants() {

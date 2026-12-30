@@ -6,6 +6,10 @@ On a Fairphone 6 with one 32 GB card, a restricted development build automatical
 
 The alpha07 return code rejected the matching JPEG when the phone only had the RAW. The alpha08 code copied the missing RAW back and verified that a second request needed no copy. Tests also cover a different camera link, a missing move receipt, conflicting movie and photo numbers, and a JPEG or capture record changed while the temporary RAW is being written.
 
+An automated test reproduced a duplicate when the first settings sync linked the card with a RAW temporarily absent. It now checks that after the return and a simulated restart, the gallery still pairs the originals and another move reuses the same private file.
+
+On the Fairphone we opened a generated test chart from the private library using **Show in phone gallery**. Android offered a choice of viewers. Choosing Photos once opened the photo viewer. The shared copy matched the private original byte for byte. Marking the chart NSFW removed the unchanged shared copy, blurred the thumbnail and kept the private original. This checks local visibility only. A cloud service may keep its own backup.
+
 A separate playback check developed a synthetic chart on the phone and saved it as a 720 × 960 portrait JPEG. The camera showed the chart with the correct rotation, took another photo and reopened the chart. On 0.3.14-dev, the first normal cable reconnection from both a movie thumbnail and a still image reached storage in two separate runs. These results cover one phone, camera and card.
 
 We compared two distinct real captures using the same custom simulation at 960 × 720. The app’s native processing code and the 0.3.14-dev ARM module running in an emulator agreed byte for byte after RAW development and again after applying the simulation. After bilinear scaling to 1440 × 1080, the app render differed from the camera JPEG by an average of 2.17 levels per RGB channel out of 255, or 1.92 outside the camera’s date stamp area. This compares the render before Android JPEG compression. Other simulations and sizes were outside this check. A capture whose JPEG length disagreed with its record was excluded.

@@ -620,14 +620,16 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 throw failure
             }
             val updated=scan(current.drive,false)
+            val recorded=runCatching { gallerySources.verifiedReturn(current,updated.value,targets) }.isSuccess
             val destinations=galleryItems(updated.value).associateBy { it.file.key }
             val links=rotations.Transfers()
             for(item in targets) destinations[item.file.key]?.let { links.verified(it,item) }
             links.flush()
-            updated to copied
-        }) { (next,n) ->
+            Triple(updated,copied,recorded)
+        }) { (next,n,recorded) ->
             applyScan(next)
-            note(if(n==0) "These originals are already on the camera. All copies verified."
+            if(!recorded) problem="Files verified. This phone couldn’t save the gallery link. Check existing imports before copying again."
+            else note(if(n==0) "These originals are already on the camera. All copies verified."
                 else "Files verified. Restart the camera to see them.")
         }
     }

@@ -10,7 +10,9 @@ This Android preview includes the experimental 0.3.14-dev card extension. Updati
 
 **Copy to camera** can now return an automatically moved RAW when its original JPEG is still on the same card. Alpha07 could mistake that JPEG for a different shot using the same number. Hackmera verifies the pair and copies only the missing RAW. The JPEG and its capture settings stay unchanged.
 
-To keep the RAW on the card after reconnecting, turn off [Move RAWs to this phone](../README.md#automatic-sync). This fix needs only the Android app update.
+The gallery also remembers the pair if the first settings sync happened while the RAW was on the phone. This prevents a second private copy on the next move.
+
+To keep the RAW on the card after reconnecting, turn off [Move RAWs to this phone](../README.md#automatic-sync). These fixes need only the Android app update.
 
 ## Earlier additions in alpha07
 
