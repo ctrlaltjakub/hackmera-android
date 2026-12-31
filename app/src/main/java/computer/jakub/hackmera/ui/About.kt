@@ -64,7 +64,7 @@ private val notices=listOf(
             Copy("Photos and backups stay private unless you share or export them. Uninstalling Hackmera removes private imports, backups and Recently deleted. Export anything important first.")
             Copy("Move RAWs to this phone is optional. It permanently removes verified RAWs from the camera card. Your phone may have the only remaining copy.")
             Copy("Show in phone gallery adds photos and videos to your Hackmera folders. Other apps can read these copies and may back them up online. RAW files stay in Hackmera.")
-            Copy("The original software download contacts GitHub. It sends no photos, backups or hardware readings. Updates always need your approval.")
+            Copy("Hackmera checks GitHub for app updates up to once a day when you open the app. You can also check in Settings. Checks and downloads send no photos, backups or camera readings. Updates always need your approval.")
         }
         Panel {
             Title("Project and credits")

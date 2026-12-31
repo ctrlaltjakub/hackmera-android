@@ -34,10 +34,9 @@ private const val EMAIL = "jakubfleites@gmail.com"
              else "This camera has a different sensor or display. Firmware changes are unavailable.")
         Copy("Hackmera supports the ${HardwareSupport.PROFILE}. You can still browse and back up your photos and videos.")
         HorizontalDivider(color=Ink.copy(alpha=.24f))
-        Title("Help add support")
-        LineAction(Mark.Info, "Contribute on GitHub", "Develop support for your version and submit the code.") { open(REPO) }
-        LineAction(Mark.Camera, "Offer your camera for testing", "Email Jakub to arrange sending your Charmera.") { open("mailto:$EMAIL") }
-        SelectionContainer { Copy(EMAIL) }
+        Title("Help add support for your Charmera")
+        LineAction(Mark.Info, "Contribute on GitHub", "Develop support for your hardware version and contribute your code.") { open(REPO) }
+        LineAction(Mark.Mail, "If you don’t know how, email me", EMAIL) { open("mailto:$EMAIL") }
         manual?.let { SelectionContainer { Copy("No app could open this link. Copy it instead.\n$it") } }
     }
 }

@@ -1,1 +1,4 @@
-<paths><cache-path name="share" path="outgoing/" /></paths>
+<paths>
+    <cache-path name="share" path="outgoing/" />
+    <cache-path name="app-update" path="app-update/" />
+</paths>

@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.film.*
 import computer.jakub.hackmera.media.*
+import computer.jakub.hackmera.update.AppUpdates
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
@@ -58,6 +59,17 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     }
     private val prefs = app.getSharedPreferences("workshop", Context.MODE_PRIVATE)
     internal val updates=Updates(app,prefs,live,viewModelScope)
+    internal val appUpdates=AppUpdates(app,viewModelScope) { appUpdateBlock }
+    internal val appUpdateBlock:String? get()=when {
+        !softwareIdle || updates.pending!=null || card?.installing==true || card?.restoring==true ->
+            "Finish the camera software steps first."
+        busy!=null || live.syncing || live.transferring || originalFiles.operation!=null ||
+            folders.pending || preparingInstall?.isActive==true ->
+            "Wait for the current task to finish."
+        card?.takeIf { it.installed }?.config?.let { it.settings!=settings }==true ->
+            "Sync or discard your camera settings before updating the app."
+        else -> null
+    }
     private val resolver = app.contentResolver
     private val originalStore=OriginalStore(File(app.noBackupFilesDir,"original"))
     internal val originalFiles=OriginalFiles(originalStore,resolver,viewModelScope)

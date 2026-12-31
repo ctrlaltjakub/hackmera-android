@@ -24,10 +24,13 @@ import org.junit.runner.RunWith
             }
         }
         test.onNodeWithText("Unsupported hardware").assertIsDisplayed()
+        test.onNodeWithText("Help add support for your Charmera").assertExists()
+        test.onNodeWithText("Develop support for your hardware version and contribute your code.").assertExists()
+        test.onNodeWithText("If you don’t know how, email me").assertHasClickAction()
         test.onNodeWithText("jakubfleites@gmail.com").performScrollTo().assertIsDisplayed()
         Assert.assertTrue(calls.isEmpty())
         test.onNodeWithText("Contribute on GitHub").performScrollTo().performClick()
-        test.onNodeWithText("Offer your camera for testing").performScrollTo().performClick()
+        test.onNodeWithText("jakubfleites@gmail.com").performScrollTo().performClick()
         Assert.assertEquals(listOf("https://github.com/ctrlaltjakub/hackmera-firmware","mailto:jakubfleites@gmail.com"),calls)
     }
 }

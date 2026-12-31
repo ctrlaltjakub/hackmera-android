@@ -109,7 +109,10 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
                         // Reserve space for the longer tab names on smaller screens.
                         val width=when(page) { Tab.STUDIO->1.36f;Tab.SETTINGS->1.08f;else->1f }
                         NavigationBarItem(modifier=Modifier.weight(width),selected=tab==page,onClick={tab=page},
-                            icon={Glyph(page.mark,size=24)},
+                            icon={
+                                if(page==Tab.SETTINGS) SettingsIcon(hub.appUpdates.state)
+                                else Glyph(page.mark,size=24)
+                            },
                             label={BasicText(page.title,maxLines=1,
                                 style=LocalTextStyle.current.copy(color=colors.onSurface,letterSpacing=0.sp,
                                     fontWeight=if(page==tab)FontWeight.Bold else FontWeight.Medium),
@@ -130,7 +133,8 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
                             modifier=Modifier.padding(vertical=3.dp).size(52.dp),
                             colors=IconButtonDefaults.iconToggleButtonColors(contentColor=colors.onSurface,
                                 checkedContainerColor=colors.onSurface,checkedContentColor=colors.surface)) {
-                            Glyph(page.mark,page.title,size=24)
+                            if(page==Tab.SETTINGS) SettingsIcon(hub.appUpdates.state,page.title)
+                            else Glyph(page.mark,page.title,size=24)
                         }
                     }
                 }

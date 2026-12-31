@@ -47,12 +47,18 @@ private val flashNames = listOf("Auto","On","Off")
         AboutHackmera(hub.builtins) { about=false }
         return
     }
+    val updates=hub.appUpdates
+    DisposableEffect(updates) {
+        updates.showingSettings=true
+        onDispose { updates.showingSettings=false }
+    }
     Page {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
             Headline("Settings")
             GlyphButton(Mark.Info,"About Hackmera") { about=true }
         }
         SmallLabel("This phone",MaterialTheme.colorScheme.secondary)
+        AppUpdatePanel(updates.state,hub.appUpdateBlock,updates::check,updates::update,updates::dismissError)
         Panel { AppearancePicker() }
         Panel {
             Title("When connected")

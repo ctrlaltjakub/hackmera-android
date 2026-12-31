@@ -7,11 +7,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.core.content.ContextCompat
 import computer.jakub.hackmera.ui.Hackmera
 
 class MainActivity : ComponentActivity() {
     private val hub by viewModels<Hub>()
+    private val grantInstalls=registerForActivityResult(StartActivityForResult()) {
+        hub.appUpdates.permissionResult()
+    }
+    private val installApk=registerForActivityResult(StartActivityForResult()) {
+        hub.appUpdates.installerResult(it.resultCode)
+    }
     private val devices = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             hub.refreshUsb()
@@ -52,6 +59,16 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         hub.observing(true)
+    }
+    override fun onResume() {
+        super.onResume()
+        hub.appUpdates.resume { intent, permission ->
+            if(permission) grantInstalls.launch(intent) else installApk.launch(intent)
+        }
+    }
+    override fun onPause() {
+        hub.appUpdates.pause()
+        super.onPause()
     }
     override fun onStop() {
         hub.observing(false)

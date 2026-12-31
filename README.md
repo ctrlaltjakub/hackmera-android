@@ -2,7 +2,7 @@
 
 # Hackmera for Android
 
-**[Download the Android app (.apk)](https://github.com/ctrlaltjakub/hackmera-android/releases/download/0.1.0-alpha13/Hackmera-0.1.0-alpha13.apk)** · Android 8 or later · [Verify the download](docs/RELEASE.md#verify-the-apk) · [All releases](https://github.com/ctrlaltjakub/hackmera-android/releases)
+**[Download the Android app (.apk)](https://hackmera.jakub.computer/download)** · Android 8 or later · [Verify the download](docs/RELEASE.md#verify-the-apk) · [All releases](https://github.com/ctrlaltjakub/hackmera-android/releases)
 
 Hackmera is an Android app for the Kodak Charmera. Browse photos and videos over USB-C, back up your card and design film simulations without changing the camera. Develop existing Charmera RAW files on your phone. The [optional camera update](#camera-software) adds full-sensor RAW capture, more natural JPEG processing and on-camera film simulations.
 
@@ -30,6 +30,14 @@ Choose **System**, **Light** or **Dark** in **Settings → Appearance**. Explore
 | Create a look, develop a batch or share a film simulation | [Films](#film-simulations-and-backups) |
 | Shoot RAW + JPEG, use film simulations on the camera or change camera settings | [Optional camera software](#camera-software) |
 | Mirror the camera screen, take photos or record video from your phone | [USB remote](#remote-control) |
+
+## App updates
+
+The download above includes preview releases. Hackmera checks GitHub when you open the app, at most once every 24 hours. You can also tap **Settings → App updates → Check now**. These checks send no photos or camera data.
+
+A yellow dot on **Settings** means an update is available. Open **What’s new** to read the changes. Tap **Update Hackmera** to download the APK. Hackmera checks the file, the app ID, the version and the signature. If Android asks, allow installs from Hackmera, return to the app and confirm **Update**. Your private library and settings stay in place. Camera software updates are separate.
+
+Development builds use a different signing key and need a matching development update. Uninstalling the app deletes its private data.
 
 ## Camera and gallery
 

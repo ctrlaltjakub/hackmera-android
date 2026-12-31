@@ -95,6 +95,7 @@ private val LocalAppearance=staticCompositionLocalOf { Appearance.System to { _:
 }
 
 enum class Mark(val data: String) {
+    Mail("M2 5H22V19H2ZM2 5L12 13L22 5"),
     Star("M12 2L15.1 8.6L22 9.5L17 14.5L18.3 21.5L12 18L5.7 21.5L7 14.5L2 9.5L8.9 8.6Z"),
     Starred("M12 2L15.1 8.6L22 9.5L17 14.5L18.3 21.5L12 18L5.7 21.5L7 14.5L2 9.5L8.9 8.6Z"),
     Share("M8 11L16 6M8 13L16 18M8 12A3 3 0 1 1 2 12A3 3 0 1 1 8 12M22 5A3 3 0 1 1 16 5A3 3 0 1 1 22 5M22 19A3 3 0 1 1 16 19A3 3 0 1 1 22 19"),

@@ -1,5 +1,11 @@
 # Port and verification checklist
 
+## Alpha14 app updates
+
+The [release tests](../app/src/test/java/computer/jakub/hackmera/update/ReleaseFeedTest.kt) cover release ordering, approved GitHub URLs, transfer limits and rejecting incomplete or mismatched APKs. The [update policy tests](../app/src/test/java/computer/jakub/hackmera/update/UpdatePolicyTest.kt) check the daily schedule, cached offers and package identity. The [Settings tests](../app/src/androidTest/java/computer/jakub/hackmera/AppUpdatePanelTest.kt) exercise the yellow dot, notes, manual checks and user-initiated installation.
+
+On Android 8 and 16 emulators, a local test build of the updater used an older version number to discover the real alpha13 release. In Settings we requested installation, allowed Hackmera as an install source and confirmed Android’s prompt. Both installed APKs matched the published file byte for byte and kept the original installation date. On Android 16 we also declined permission, retried, cancelled the installer and retried again. Dark mode stayed selected after the update. The test build was never published. Public alpha13 and earlier versions need a manual APK download to get the updater.
+
 ## Alpha13 app icon
 
 We installed the signed alpha13 APK over alpha12 on an Android 16 emulator. The original installation date stayed the same. The app drawer showed the pixel lens and tapping it opened Hackmera. We also previewed the colour and monochrome artwork with circular, rounded and square masks. Individual launchers can crop or tint the artwork differently.
