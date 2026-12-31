@@ -24,20 +24,17 @@ internal fun Raw.studioFrame(name:String,rotationKey:String,detail:Boolean,partn
     name=name,rotationKey=rotationKey,capture=capture,partnerRotationKey=partnerRotationKey
 )
 
-/** Match the recorded settings without overwriting an edited local copy
- * that still shares a camera identifier. */
-internal fun Capture.recordedSimulation(local:List<Simulation>, onCamera:List<Simulation>):Simulation? {
+/** Camera films are already imported into the phone library. Prefer the
+ * recorded name, allowing for the camera's shortened label. After a rename,
+ * only select a match if the recorded settings identify exactly one film.
+ * Never overwrite a local edit or invent a new film while opening a RAW. */
+internal fun Capture.matchingSimulation(local:List<Simulation>):Simulation? {
     val recorded=values ?: return null
+    val matches=local.filter { it.values==recorded }
     val label=cameraLabel(name).trim()
-    fun List<Simulation>.match()=firstOrNull { it.values==recorded && it.name==name }
-        ?: firstOrNull { label.isNotEmpty() && it.values==recorded && it.cameraName.trim()==label }
-    local.match()?.let { return it }
-    onCamera.match()?.let { match ->
-        return if(local.none { it.cardId==match.cardId }) match
-            else match.copy(id=java.util.UUID.randomUUID().toString())
-    }
-    local.firstOrNull { it.values==recorded }?.let { return it }
-    return Simulation(name,values=recorded)
+    return matches.firstOrNull { it.name==name }
+        ?: matches.singleOrNull { label.isNotEmpty() && it.cameraName.trim()==label }
+        ?: matches.singleOrNull()
 }
 
 object Engine {

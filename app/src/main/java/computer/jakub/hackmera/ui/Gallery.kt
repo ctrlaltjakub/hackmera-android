@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.exifinterface.media.ExifInterface
 import computer.jakub.hackmera.Hub
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.film.*
@@ -49,11 +48,9 @@ import kotlinx.coroutines.*
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import java.time.format.ResolverStyle
 import kotlin.math.max
 
 
-private val clock=DateTimeFormatter.ofPattern("uuuu:MM:dd HH:mm:ss").withResolverStyle(ResolverStyle.STRICT)
 private val day=DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 internal data class Developed(val bitmap:Bitmap?,val capture:Capture?=null,val rotationKey:String?=null,
                              val savedJpegSize:String?=null)
@@ -100,12 +97,6 @@ internal fun Item.develop(small:Boolean): Developed {
     val shot=raw.capture
     val b=Engine.develop(Frame(raw=raw.packed,width=shot?.width ?:960),shot?.values ?: neutral,shot?.legacy==true)
     return Developed(if(small)Bitmap.createScaledBitmap(b,300,225,true) else b,shot,key)
-}
-
-internal fun ExifInterface.captureDate()=listOf(ExifInterface.TAG_DATETIME_ORIGINAL,ExifInterface.TAG_DATETIME_DIGITIZED,
-        ExifInterface.TAG_DATETIME).firstNotNullOfOrNull { tag ->
-    val t=getAttribute(tag) ?: return@firstNotNullOfOrNull null
-    runCatching { LocalDateTime.parse(t.replaceRange(10,11," "),clock) }.getOrNull()
 }
 
 @Composable fun Gallery(hub:Hub,pick:()->Unit,studio:()->Unit) =
@@ -175,65 +166,74 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
     }
 }
 
+private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Item>):GalleryMerge {
+    val links=mutableMapOf<String,Item>()
+    val checks=mutableMapOf<String,ImportCheck>()
+    if(card!=null && camera.isNotEmpty()) try {
+        checkGallery(card,camera,phone) { item,hash,local,saved ->
+            checks[item.key]=ImportCheck(hash,saved)
+            if(local!=null) links[item.key]=local
+        }
+    } catch(e:CancellationException) { throw e }
+    catch(_:Exception) { /* No answer means unknown, never missing. */ }
+    return withContext(Dispatchers.IO) {
+        // Never pair against a mixture of local copies and card files.
+        val verified=verifiedPairs(phone) { ensureActive() }+verifiedPairs(camera) { ensureActive() }
+        GalleryMerge(phone,camera,verified,links,checks)
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun GalleryLibrary(
     hub:Hub,card:Card?,phone:List<Item>,pick:()->Unit,studio:()->Unit,
     initialSource:Int?=null,initialKey:String?=null
 ) {
-    var source by rememberSaveable(initialSource,initialKey) {
-        mutableIntStateOf(initialSource ?: if(card==null) 1 else 0)
-    }
-    var favorites by rememberSaveable(source) { mutableStateOf(false) }
-    var newOnly by rememberSaveable(source) { mutableStateOf(false) }
-    var look by rememberSaveable(source) { mutableStateOf("") }
-    var model by rememberSaveable(source) { mutableStateOf("") }
+    var favorites by rememberSaveable { mutableStateOf(false) }
+    var newOnly by rememberSaveable { mutableStateOf(false) }
+    var look by rememberSaveable { mutableStateOf("") }
+    var model by rememberSaveable { mutableStateOf("") }
     var origin by remember { mutableStateOf<Rect?>(null) }
     var kind by rememberSaveable { mutableStateOf<MediaType?>(null) }
     var ascending by rememberSaveable {mutableStateOf(false)}
-    var dateFilter by rememberSaveable(source,kind) { mutableStateOf("") }
+    var dateFilter by rememberSaveable(kind) { mutableStateOf("") }
     var query by rememberSaveable {mutableStateOf("")}
     var search by rememberSaveable { mutableStateOf(false) }
     var viewerSession by remember { mutableIntStateOf(0) }
     var visible by rememberSaveable(initialSource,initialKey) { mutableStateOf(initialKey.orEmpty()) }
-    var confirm by remember(card?.drive,hub.galleryRevision) { mutableStateOf<List<Item>?>(null) }
+    var confirm by remember(card,phone,hub.galleryRevision) { mutableStateOf<CameraReturn?>(null) }
     val writable=card?.writable==true && hub.cardWriteWarning==null && hub.pendingCheck==null
-    val all=remember(card,source,phone,hub.galleryRevision){ if(source==0)card?.let(hub::galleryItems).orEmpty() else phone }
-    val grid=key(source,kind) { rememberLazyGridState() }
+    val camera=remember(card,hub.galleryRevision){ card?.let(hub::galleryItems).orEmpty() }
+    val grid=key(kind) { rememberLazyGridState() }
     // Never use the full card list as a Compose group key. Hashing each item
     // also hashes its entire card index.
-    val scan=remember(all,source,if(source==0) hub.galleryRevision else 0L) { Any() }
-    LaunchedEffect(source,card==null) { if(source==0 && card==null) visible="" }
+    val scan=remember(card,phone,hub.galleryRevision) { Any() }
+    LaunchedEffect(card==null) { if(card==null) newOnly=false }
     // Phone imports have stable, verified content IDs. Never reuse previews by
     // file number alone or share a live camera cache between scans.
-    val phoneCache=androidx.lifecycle.viewmodel.compose.viewModel<PhoneThumbnails>().previews
-    val thumbs=remember(scan) { if(source==1 && phone.all {it.digest.isNotEmpty()}) phoneCache else Thumbnails() }
+    val cache=androidx.lifecycle.viewmodel.compose.viewModel<PhoneThumbnails>().previews
+    val phoneCache=remember(scan) { if(phone.all {it.digest.isNotEmpty()}) cache else Thumbnails() }
+    val cameraCache=remember(scan) { Thumbnails() }
     LaunchedEffect(phone) { withContext(Dispatchers.Default) { phoneCache.retain(phone) } }
     val visit=rememberSaveable { java.util.UUID.randomUUID().toString() }
     val selections=androidx.lifecycle.viewmodel.compose.viewModel<GallerySelection>()
     val selection=remember(scan,kind,visit) {
-        selections.current(visit,if(source==0)card else phone,kind,if(source==0)hub.galleryRevision else 0)
+        selections.current(visit,card,kind,hub.galleryRevision,phone)
     }
     var selecting by selection.active
     var marked by selection.keys
-    val checked by key(scan) {
-        produceState<Map<String,Item>?>(null) {
-            value=withContext(Dispatchers.IO) { verifiedPairs(all) { ensureActive() } }
-        }
-    }
-    val pairs=checked.orEmpty()
     val starred=hub.starred
-    val importScan=remember(scan,phone,starred.isNotEmpty()) { Any() }
-    val checks by key(importScan) {
-        produceState<Map<String,ImportCheck>?>(null) {
-            if(source!=0 || card==null)return@produceState
-            val result=mutableMapOf<String,ImportCheck>()
-            try {
-                hub.checkImports(all) { item,hash,saved -> result[item.key]=ImportCheck(hash,saved) }
-            } catch(e:CancellationException) { throw e }
-            catch(_:Exception) { /* A missing answer never means this photo is safe to remove. */ }
-            value=result.toMap()
+    val merged by key(scan) {
+        produceState<GalleryMerge?>(null,card!=null && starred.isNotEmpty()) {
+            value=hub.galleryMerge(card,camera,phone)
         }
     }
+    val checked=merged?.pairs
+    val pairs=checked.orEmpty()
+    val checks=if(card==null) null else merged?.checks
+    // Keep the private timeline available while USB comparisons run. Never
+    // briefly show an unverified second copy of every matched original.
+    val all=merged?.items ?: if(phone.isEmpty() || visible.isNotEmpty() && camera.any { it.key==visible })
+        camera else phone
     val index=remember(pairs,checks,starred) { GalleryIndex(pairs,checks.orEmpty(),starred) }
     val chrome=LocalGalleryChrome.current
     fun startSelection() {
@@ -250,7 +250,7 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
     // Read each set of shot labels once, off the UI thread. Only verified
     // pairs share dates, simulation and camera information.
     val tags by key(scan) {
-        produceState<Map<String,GalleryTags>?>(null,checked!=null) {
+        produceState<Map<String,GalleryTags>?>(null,checked!=null,all) {
             if(checked==null)return@produceState
             value=withContext(Dispatchers.IO) {
                 val result=mutableMapOf<String,GalleryTags>()
@@ -270,7 +270,7 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
             }
         }
     }
-    val timeline=remember(scan,tags,ascending) {
+    val timeline=remember(scan,all,tags,ascending) {
         val direction=if(ascending) naturalOrder<LocalDateTime>() else reverseOrder()
         all.map { TimelineEntry(it,tags?.get(it.key)?.date ?: it.fileDate()) }
             .sortedWith(compareBy<TimelineEntry,LocalDateTime?>(nullsLast(direction)) { it.date }
@@ -297,7 +297,9 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                 (!favorites || index.favorite(item))
         }
     }
-    val newItems=remember(candidates,index,kind) { candidates.filter { index.saved(it.item,kind==null)==false } }
+    val newItems=remember(candidates,index,kind) {
+        candidates.filter { it.item.card!=null && index.saved(it.item,kind==null)==false }
+    }
     val matches=if(newOnly)newItems else candidates
     val shown=remember(matches) { matches.map { it.item } }
     val sections=remember(matches) { matches.groupBy({it.date?.toLocalDate()},{it.item}) }
@@ -311,11 +313,17 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
     // the visible representative and discard any selections outside filters.
     LaunchedEffect(shown,checked!=null) {
         if(marked.isEmpty() || checked==null || newOnly && checks==null)return@LaunchedEffect
-        marked=shown.filter { it.key in marked || pairs[it.key]?.key in marked }.mapTo(mutableSetOf()) { it.key }
+        val keys=marked.mapTo(hashSetOf()) { merged?.resolve(it) ?: it }
+        marked=shown.filter { it.key in keys || pairs[it.key]?.key in keys }.mapTo(mutableSetOf()) { it.key }
     }
-    val selected=all.firstOrNull { it.key==visible }
+    val resolved=merged?.resolve(visible) ?: visible
+    val selected=all.firstOrNull { it.key==resolved }
+    LaunchedEffect(resolved,merged!=null) {
+        if(merged!=null && resolved!=visible && selected!=null) visible=resolved
+        if(merged!=null && selected==null) visible=""
+    }
     val saveFile=rememberSaveFile(hub,selected)
-    var reviewPlan by remember(scan,card?.drive) { mutableStateOf<MediaDeletion?>(null) }
+    var reviewPlan by remember(scan,card,phone,hub.galleryRevision) { mutableStateOf<DeletionChoices?>(null) }
     fun review(items:List<Item>) {
         hub.reviewDeletion(items) { reviewPlan=it }
     }
@@ -323,42 +331,34 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
         if(items.isNotEmpty() && items.all { it.type==MediaType.RAW })
             hub.reviewRawDeletion(items) { reviewPlan=it }
     }
-    reviewPlan?.let { plan ->
-        val camera=plan.card!=null
-        val allowed=hub.busy==null && (!camera || writable && card===plan.card && hub.pendingCheck==null)
-        val total=plan.items.size
-        val question=when {
-            plan.rawOnly -> "Delete RAW only?"
-            camera -> "Delete from camera?"
-            else -> "Delete from Hackmera?"
-        }
-        AlertDialog(onDismissRequest={reviewPlan=null},title={Title(question)},text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                val files=if(total==1) "1 file" else "$total files"
-                Text("$files · ${sizeLabel(plan.bytes)}",fontWeight=FontWeight.Bold)
-                Copy(plan.items.take(4).joinToString("\n") { it.file.name }+
-                    if(total>4)"\n+ ${total-4} more" else "")
-                if(plan.rawOnly) Copy("Your JPEG photos stay in place.")
-                else if(plan.hasInferredPairs) Copy("Includes both JPEG and RAW. Older shots have no shared photo ID, so Hackmera matched file numbers and camera settings. A reused number can link different shots. Check both files before deleting.")
-                else if(plan.items.any { pairs[it.key]!=null }) Copy("Includes both the JPEG and RAW for each matched pair.")
-                Copy(if(camera) "This permanently removes the selected originals from the card. Phone copies stay intact."
-                    else "These private copies move to Recently deleted for 30 days. The camera and shared copies stay intact.")
-            }
-        },confirmButton={Button(enabled=allowed,
-            colors=ButtonDefaults.buttonColors(containerColor=Berry,contentColor=Paper),onClick={
+    reviewPlan?.let { choices ->
+        val phonePlan=choices.phone
+        val cameraPlan=choices.camera
+        GalleryRemovalDialog(
+            phone=remember(phonePlan,pairs) { phonePlan?.summary(pairs) },
+            camera=remember(cameraPlan,pairs) { cameraPlan?.summary(pairs) },
+            rawOnly=(phonePlan ?: checkNotNull(cameraPlan)).rawOnly,
+            enabled=hub.busy==null,
+            canRemoveOnCard=writable && card===cameraPlan?.card,
+            syncGallery=hub.galleryPublic,
+            dismiss={reviewPlan=null}
+        ) { removePhone,removeCamera ->
             reviewPlan=null
-            hub.deleteMedia(plan) { visible="";clearSelection() }
-        }) { Text(if(plan.rawOnly)"Delete RAW only" else "Delete",fontWeight=FontWeight.Bold) }},
-            dismissButton={TextButton(onClick={reviewPlan=null}){Text("Cancel")}})
+            val removeCurrent=if(selected?.card==null) removePhone else removeCamera
+            hub.deleteMedia(phonePlan.takeIf { removePhone },cameraPlan.takeIf { removeCamera }) {
+                if(removeCurrent) visible=""
+                clearSelection()
+            }
+        }
     }
-    if(confirm!=null && card!=null) {
-        val items=confirm.orEmpty()
+    if(card!=null) confirm?.let { transfer ->
+        val items=transfer.missing
         AlertDialog(onDismissRequest={confirm=null},title={Title("Copy to camera?")},text={
             val quantity=if(items.size==1)"one file" else "${items.size} files"
             Copy("Copy $quantity to the camera. "+if(items.any { it.developed })
                 "Developed JPEGs get their own photo numbers. Originals stay unchanged."
             else "Hackmera skips identical files and stops if a different shot already uses the same number.")
-        },confirmButton={TextButton(enabled=writable && hub.busy==null,onClick={hub.returnMedia(card,items);confirm=null}){Text(if(items.any { it.developed })"Copy to camera" else "Copy originals")}},
+        },confirmButton={TextButton(enabled=writable && hub.busy==null,onClick={hub.returnMedia(card,transfer.originals);confirm=null}){Text(if(items.any { it.developed })"Copy to camera" else "Copy originals")}},
             dismissButton={TextButton(onClick={confirm=null}){Text("Cancel")}})
     }
     if(selected!=null) {
@@ -369,34 +369,19 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
             shown.mapNotNull { pairs[it.key] }.filter { it.type==selected.type }
                 .takeIf { list -> list.any { it.key==selected.key } } ?: listOf(selected)
         val position=row.indexOfFirst { it.key==selected.key }
-        // A privacy rescan may be hashing hundreds of files. Ask for the two
-        // visible originals immediately using the same serialized check cache.
-        val currentChecks=checks ?: if(selected.card!=null && checked!=null) {
-            key(importScan,selected.key,pairs[selected.key]?.key) {
-                produceState<Map<String,ImportCheck>?>(null) {
-                    val result=mutableMapOf<String,ImportCheck>()
-                    try {
-                        hub.checkImports(listOfNotNull(selected,pairs[selected.key])) { file,hash,saved ->
-                            result[file.key]=ImportCheck(hash,saved)
-                        }
-                    } catch(e:CancellationException) { throw e }
-                    catch(_:Exception) { /* A missing answer is still unknown. */ }
-                    value=result
-                }.value
-            }
-        } else null
         // A privacy rescan replaces the viewer. Only the original tap should
         // animate out of the grid, even after paging to another picture.
         val openingScan=remember { scan }
         key(scan,viewerSession) {
-            ItemViewer(hub,row,position,pairs,checked!=null,thumbs,{visible=""},{visible=row[it].key},
+            ItemViewer(hub,row,position,pairs,checked!=null,cameraCache,{visible=""},{visible=row[it].key},
                 {origin=null;visible=it.key;viewerSession++},studio,saveFile,writable,::review,{confirm=it},
-                origin=origin.takeIf { openingScan===scan },reviewRaw=::reviewRaw,checks=currentChecks)
+                origin=origin.takeIf { openingScan===scan },reviewRaw=::reviewRaw,checks=checks,
+                phoneCopy=merged?.phoneCopy(selected))
         }
         return
     }
     Column(Modifier.fillMaxSize()) {
-        if(source==1) WarmThumbnails(grid,shown,thumbs)
+        WarmThumbnails(grid,remember(shown) { shown.filter { it.card==null } },phoneCache)
         val shortSelection=selecting && LocalConfiguration.current.orientation==Configuration.ORIENTATION_LANDSCAPE
         GalleryViewport(grid,Modifier.fillMaxWidth().weight(1f),monthLabels) { cells,thumbWidth ->
         LazyVerticalGrid(cells,state=grid,
@@ -440,20 +425,14 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                             placeholder={Text("Find a file")},singleLine=true,shape=RoundedCornerShape(14.dp),
                             trailingIcon=if(query.isEmpty())null else {{ GlyphButton(Mark.Close,"Clear search") {query=""} }})
                     }
-                    Options(listOf("Camera","Phone"),source) { if(source!=it) {
-                        source=it;kind=null;query="";visible="";search=false;clearSelection()
-                    } }
-                    if(source==1) RecentlyDeleted(hub)
-                    if(source==0 && card==null || source==1 && all.isEmpty()) {
+                    RecentlyDeleted(hub)
+                    if(card==null && all.isEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Panel(background=Ink) {
                             Brand()
-                            Title(if(source==0)"See what’s on the card" else "Your private library")
-                            Copy(if(source==0)"Choose the camera drive to view photos, RAW files and videos."
-                                else "Import from Camera to keep a copy here.")
-                            Action(if(source==0)"Choose camera drive" else "Go to camera",Mark.Usb,fill=Gold) {
-                                if(source==0)pick() else { source=0;kind=null;query="";search=false }
-                            }
+                            Title("Your gallery")
+                            Copy("Connect the camera to see photos, RAW files and videos. Imported originals stay available offline.")
+                            Action("Choose camera drive",Mark.Usb,fill=Gold,click=pick)
                         }
                     } else if(all.isEmpty()) Copy("There are no photos or videos on this card.")
                     else {
@@ -473,13 +452,15 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                             }
                         }
                         GalleryFilters(favorites,{clearSelection();favorites=!favorites},
-                            source==0 && checks==null,if(source==0 && checks!=null)newItems.size else null,
+                            card!=null && checks==null,if(checks!=null)newItems.size else null,
                             newOnly,{clearSelection();newOnly=!newOnly},tags,
                             look,{clearSelection();look=it},model,{clearSelection();model=it})
-                        if(tags==null || source==0 && checks==null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if(tags==null || card!=null && checks==null) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if(tags!=null) SelectedDay(dateFilter) { clearSelection(); dateFilter="" }
-                        val batch=if(!selecting && source==0 && checked!=null && checks!=null) {
-                            remember(scan,shown,index,newOnly,kind) { index.importBatch(shown,newOnly,kind==null) }
+                        val batch=if(!selecting && checked!=null && checks!=null) {
+                            remember(scan,shown,index,newOnly,kind) {
+                                index.importBatch(shown.filter { it.card!=null },newOnly,kind==null)
+                            }
                         } else emptyList()
                         if(batch.isNotEmpty()) {
                             val filtered=kind!=null || dateFilter.isNotEmpty() || query.isNotBlank() ||
@@ -490,7 +471,7 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                                     shown.size==1 -> "photo"
                                     else -> "photos"
                                 }
-                                !filtered -> "Import all to phone"
+                                !filtered && index.imports.values.none { it.saved } -> "Import all to phone"
                                 else -> "Import ${batch.size} to phone"
                             }
                             QuietButton(onClick={hub.importMedia(batch)},enabled=hub.busy==null &&
@@ -501,7 +482,7 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                             }
                             if(batch.size>shown.size) Copy("Includes matching JPEG and RAW originals.")
                         }
-                        if(source==0 && checks!=null && all.any { it.key !in checks.orEmpty() })
+                        if(checks!=null && camera.any { it.key !in checks.orEmpty() })
                             Copy("Some files couldn’t be checked. They stay out of the New filter.")
                         if(shown.isEmpty() && tags!=null) Copy(when {
                             newOnly && checks==null -> "Checking phone copies…"
@@ -524,11 +505,13 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                     }
                 }
                 items(items,key={it.key},contentType={"media"}) { shot ->
-                    val img=image(shot,true,thumbs)
+                    val img=image(shot,true,if(shot.card==null) phoneCache else cameraCache)
                     val chosen=shot.key in marked
                     val grouped=kind==null && shot.key in pairs
                     val favorite=index.favorite(shot)
-                    val imported=index.saved(shot,kind==null)==true
+                    val saved=merged?.present(shot)
+                    val imported=saved==true
+                    val cameraOnly=shot.card!=null && saved==false
                     val location=remember { mutableStateOf<LayoutCoordinates?>(null) }
                     val scale by animateFloatAsState(if(chosen).87f else 1f,tween(160),label="Selection")
                     val privacy=hub.isNsfw(shot,img?.rotationKey)
@@ -548,9 +531,10 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                         .semantics {
                             contentDescription=shot.file.name
                             if(privacy==true) stateDescription="NSFW · hidden"
-                            else if(grouped || imported || favorite || shot.developed) stateDescription=listOfNotNull(
+                            else if(grouped || imported || cameraOnly || favorite || shot.developed) stateDescription=listOfNotNull(
                                 "Developed JPEG".takeIf {shot.developed},
-                                "JPEG + RAW".takeIf {grouped},"On phone".takeIf {imported},
+                                "JPEG + RAW".takeIf {grouped},"On phone and camera".takeIf {imported},
+                                "Camera only".takeIf {cameraOnly},
                                 "Favorite".takeIf {favorite}).joinToString(", ")
                             if(selecting) this.selected=chosen
                         },
@@ -573,12 +557,13 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                                     color=Paper,fontWeight=FontWeight.Bold,fontSize=10.sp,lineHeight=13.sp,maxLines=1)
                             }
                         }
-                        if(favorite || imported) {
+                        if(favorite || imported || cameraOnly) {
                             Row(Modifier.align(Alignment.TopStart).padding(5.dp)
                                 .background(Ink.copy(.84f),CircleShape).padding(4.dp),
                                 horizontalArrangement=Arrangement.spacedBy(3.dp)) {
                                 if(favorite) Glyph(Mark.Starred,tint=Gold,size=16)
                                 if(imported) Glyph(Mark.Check,tint=Mint,size=16)
+                                else if(cameraOnly) Glyph(Mark.Camera,tint=Paper,size=16)
                             }
                         }
                         if(selecting) {
@@ -597,33 +582,47 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
             val selectedItems=remember(shown,marked) { shown.filter { it.key in marked } }
             val picked=remember(selectedItems,pairs) { index.originals(selectedItems) }
             val raws=remember(picked) { picked.filter { it.type==MediaType.RAW } }
-            val transferFiles=remember(selectedItems,picked,newOnly,index,kind) {
-                if(newOnly) index.missing(selectedItems,kind==null) else picked
+            val local=remember(selectedItems) { selectedItems.filter { it.card==null } }
+            val returning=remember(index,local,checks!=null,writable) {
+                if(writable && local.isNotEmpty() && checks!=null) index.cameraReturn(local) else null
             }
+            val importing=remember(selectedItems,newOnly,index,kind,checks!=null) {
+                if(checks==null) emptyList()
+                else index.importBatch(selectedItems.filter { it.card!=null },newOnly,kind==null)
+            }
+            val copying=returning?.missing.orEmpty()
+            val transferFiles=importing.ifEmpty { copying }
+            val editable=writable || picked.all { it.card==null }
             Surface(modifier=Modifier.galleryControls(),color=Ink,contentColor=Paper) {
                 Column(Modifier.fillMaxWidth().padding(12.dp,4.dp,12.dp,12.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth()) {
                         TextButton(onClick=::clearSelection){Text("Cancel",color=Paper)}
-                        val prefix=if(!shortSelection) "" else if(source==0) "Camera · " else "Phone · "
-                        Text("$prefix${marked.size} selected",Modifier.weight(1f),fontSize=14.sp)
+                        Text("${marked.size} selected",Modifier.weight(1f),fontSize=14.sp)
                         val full=shown.isNotEmpty() && shown.all { it.key in marked }
                         TextButton(enabled=shown.isNotEmpty(),onClick={
                             marked=if(full) marked-shown.map { it.key }.toSet() else marked+shown.map {it.key}
                         }) { Text(if(full) "Clear" else "Select all",color=Gold) }
                     }
-                    val action=if(source==0)"Import" else "Copy to camera"
-                    val unsupported=source==1 && writable && picked.any { !it.canReturnToCard }
+                    val action=if(importing.isNotEmpty()) "Import" else "Copy to camera"
+                    val unsupported=writable && returning?.originals?.any { !it.canReturnToCard }==true
                     val note=when {
                         unsupported -> "Deselect internal photos and files outside the camera’s numbered folders to copy the rest."
-                        source==1 && !writable -> null
+                        card==null -> null
                         checked==null -> "Checking JPEG and RAW pairs…"
+                        selectedItems.isEmpty() -> null
+                        writable && local.isNotEmpty() && returning==null -> "Couldn’t verify camera copies. Reopen the gallery to retry."
+                        importing.isNotEmpty() && copying.isNotEmpty() -> "${importing.size} to import · ${copying.size} to copy to camera"
+                        importing.isEmpty() && returning!=null && copying.isEmpty() -> "Already on camera"
+                        copying.isNotEmpty() && copying.size<picked.size -> "Only missing files will be copied · ${copying.size}"
                         newOnly -> "Import only new files · ${transferFiles.size}"
+                        transferFiles.isEmpty() -> null
+                        transferFiles.size<picked.size -> "Skipping files already on phone · ${transferFiles.size} to import"
                         picked.size>marked.size -> "Includes paired originals · ${picked.size} files"
                         else -> null
                     }
                     if(note!=null) Text(note,fontSize=13.sp,modifier=Modifier.padding(bottom=6.dp))
                     val enabled=checked!=null && picked.isNotEmpty() && hub.busy==null
-                    if(raws.isNotEmpty() || source==0 || writable) {
+                    if(raws.isNotEmpty() || card!=null) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             QuietButton(onClick={hub.share(selectedItems)},enabled=enabled) {
@@ -631,36 +630,43 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Share")
                             }
+                            if(importing.isNotEmpty() && copying.isNotEmpty()) {
+                                QuietButton(enabled=enabled && !unsupported,onClick={confirm=returning;clearSelection()}) {
+                                    Glyph(Mark.Upload)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Copy to camera")
+                                }
+                            }
                             if(raws.isNotEmpty()) {
                                 QuietButton(enabled=enabled && raws.size<=STUDIO_LIMIT && raws.none {
                                     hub.isNsfw(it,index.imports[it.key]?.hash)==true
                                 },onClick={hub.previewMany(raws,picked) { clearSelection();studio() }}) {
                                     Text("Develop ${raws.size} RAW")
                                 }
-                                if(source==1 || writable) QuietButton(onClick={reviewRaw(raws)},
+                                if(writable || raws.all {it.card==null}) QuietButton(onClick={reviewRaw(raws)},
                                     enabled=enabled && raws.all {it.canDeleteOriginal}) {Text("Delete RAW only")}
                             }
                         }
                         if(raws.size>STUDIO_LIMIT) Text("Select up to $STUDIO_LIMIT RAW photos to develop.",fontSize=13.sp)
                     }
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val transfer=source==0 || writable
+                        val transfer=transferFiles.isNotEmpty()
                         val compact=transfer && maxWidth<490.dp
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                             horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally)) {
                             GalleryPrivacyButton(hub,picked,enabled,null,bulk=true,compact=compact,finished=::clearSelection)
-                            if(!transfer && raws.isEmpty()) {
+                            if(card==null && raws.isEmpty()) {
                                 GlyphButton(Mark.Share,"Share",enabled) {hub.share(selectedItems)}
                             }
                             if(transfer) Box(Modifier.weight(1f)) {
                                 val size=sizeLabel(transferFiles.sumOf { it.file.size.coerceAtLeast(0) })
-                                Action(if(compact) action else "$action · $size",if(source==0)Mark.Save else Mark.Upload,
-                                    enabled && !unsupported && transferFiles.isNotEmpty(),Gold) {
-                                    if(source==0) hub.importMedia(transferFiles) else confirm=picked
+                                Action(if(compact) action else "$action · $size",if(importing.isNotEmpty())Mark.Save else Mark.Upload,
+                                    enabled && (!unsupported || importing.isNotEmpty()),Gold) {
+                                    if(importing.isNotEmpty()) hub.importMedia(importing) else confirm=returning
                                     clearSelection()
                                 }
                             }
-                            if(source==1 || writable) {
+                            if(editable) {
                                 QuietButton(enabled=enabled && picked.all { it.canDeleteOriginal },
                                     onClick={review(selectedItems)}) {
                                     Glyph(Mark.Trash,if(compact)"Delete" else null)

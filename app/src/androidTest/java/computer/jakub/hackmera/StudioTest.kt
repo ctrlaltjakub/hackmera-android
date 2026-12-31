@@ -38,8 +38,8 @@ import java.nio.ByteBuffer
     }
 
     @Test fun editorAndPaletteWorkWithoutAPhoto() {
-        test.onNodeWithText("Simulations").performClick()
-        test.onNodeWithText("Choose RAW file").assertExists()
+        test.onNodeWithText("Films").performClick()
+        test.onNodeWithText("Choose RAW photos").assertExists()
         test.onNodeWithContentDescription("Edit pixel icon").performClick()
         test.onNodeWithContentDescription("#66ff9d").performClick()
         test.onNode(hasContentDescription("16 by 16",substring=true)).performTouchInput {
@@ -68,6 +68,8 @@ import java.nio.ByteBuffer
             hub.savePalette(null,existing.size)
         }
         test.onNodeWithText("Save icon").performClick()
-        test.onNodeWithText("Export PNG").assertIsDisplayed()
+        test.onNodeWithText("Export PNG").assertDoesNotExist()
+        test.onNodeWithText("Save to phone").assertDoesNotExist()
+        test.onNodeWithContentDescription("Library").assertIsDisplayed()
     }
 }

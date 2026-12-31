@@ -35,8 +35,8 @@ internal data class DeletionResult(
 
 internal fun Collection.planDeletion(
     card:Card?,selected:List<Item>,releases:ReleaseIndex,
-    cameraItems:(Card)->List<Item> = { it.items() },rawOnly:Boolean=false,checkActive:()->Unit={}
-):MediaDeletion=MediaDeletion.prepare(this,card,selected,releases,cameraItems,rawOnly,checkActive)
+    cameraItems:(Card)->List<Item> = { it.items() },rawOnly:Boolean=false,expandPairs:Boolean=true,checkActive:()->Unit={}
+):MediaDeletion=MediaDeletion.prepare(this,card,selected,releases,cameraItems,rawOnly,expandPairs,checkActive)
 
 internal data class DeletionTarget(val item:Item,val digest:String,val record:String?,val receipts:Map<String,String>)
 
@@ -89,7 +89,7 @@ private data class DeletionReview(val targets:List<DeletionTarget>,val inferredP
 
 private class Selection(
     val library:Collection,val card:Card?,val items:List<Item>,
-    val releases:ReleaseIndex,val cameraItems:(Card)->List<Item>,val rawOnly:Boolean
+    val releases:ReleaseIndex,val cameraItems:(Card)->List<Item>,val rawOnly:Boolean,val expandPairs:Boolean
 ) {
     private val fingerprint=card?.settingsFingerprint()
 
@@ -127,7 +127,7 @@ private class Selection(
         // Pair against all candidates in these groups, even if a type or
         // date filter hid one. Never infer a partner from its number alone.
         val groups=items.mapTo(hashSetOf()) { it.group }
-        val pairs=if(rawOnly) emptyMap() else verifiedPairs(all.filter { it.group in groups },active)
+        val pairs=if(rawOnly || !expandPairs) emptyMap() else verifiedPairs(all.filter { it.group in groups },active)
         val expanded=linkedMapOf<String,Item>()
         for(item in items) {
             expanded[item.key]=item
@@ -160,15 +160,19 @@ internal class MediaDeletion private constructor(
 
     companion object {
         internal fun prepare(library:Collection,card:Card?,selected:List<Item>,releases:ReleaseIndex,
-                             cameraItems:(Card)->List<Item>,rawOnly:Boolean,active:()->Unit):MediaDeletion {
+                             cameraItems:(Card)->List<Item>,rawOnly:Boolean,expandPairs:Boolean,active:()->Unit):MediaDeletion {
             val originals=if(rawOnly) selected.filter { it.type==MediaType.RAW } else selected.toList()
-            val selection=Selection(library,card,originals,releases,cameraItems,rawOnly)
+            val selection=Selection(library,card,originals,releases,cameraItems,rawOnly,expandPairs)
             return MediaDeletion(selection,selection.review(active))
         }
     }
 
     fun execute(beforePrivateDelete:(List<Item>)->Unit={},checkActive:()->Unit={}):DeletionResult =
         remove(beforePrivateDelete,checkActive)
+
+    internal fun recheck(active:()->Unit) {
+        check(!used.get() && selection.review(active)==review) { CHANGED }
+    }
 
     internal val digests get()=targets.associate { it.item.key to it.digest }
 
@@ -252,4 +256,44 @@ internal class MediaDeletion private constructor(
             })
         }
     }
+}
+
+internal data class DeletionChoices(val phone:MediaDeletion?,val camera:MediaDeletion?)
+
+/** The selection expands into verified partners on its own device only.
+ * Offer a second location solely for originals we can verify on both sides.
+ * Never infer a second pair from a reused number on the other device. */
+internal fun Collection.deletionChoices(primary:MediaDeletion,connected:Card?,releases:ReleaseIndex,
+        cameraItems:(Card)->List<Item> = { it.items() },active:()->Unit={}):DeletionChoices {
+    val fromCamera=primary.card!=null
+    check(!fromCamera || primary.card===connected) { DRIVE }
+    if(connected==null || !connected.writable) return DeletionChoices(primary,null)
+    val other=if(fromCamera) scan(migrate=false) else cameraItems(connected)
+    val keys=primary.digests
+    val wanted=keys.values.toHashSet()
+    val buckets=primary.items.groupBy { it.type to it.file.size }
+    val candidates=other.filter { it.canDeleteOriginal && (it.type to it.file.size) in buckets }
+    val byDigest=candidates.mapNotNull { item ->
+        active()
+        if(item.card==null && item.digest !in wanted) return@mapNotNull null
+        val hash=item.open().use { transfer(it,null,item.file.size) { active() } }
+        if(hash !in wanted || item.card==null && hash!=item.digest) null else hash to item
+    }.groupBy({it.first},{it.second})
+    val selected=linkedMapOf<String,Pair<Item,String>>()
+    for(original in primary.items) {
+        val hash=keys.getValue(original.key)
+        val same=byDigest[hash].orEmpty().filter {
+            it.type==original.type && it.file.size==original.file.size &&
+                (original.record==null || it.record==null ||
+                    original.captureBytes()?.contentEquals(it.captureBytes())==true)
+        }
+        val copy=same.singleOrNull { it.file.key==original.file.key && it.source==original.source }
+            ?: same.singleOrNull { it.file.key==original.file.key } ?: same.singleOrNull() ?: continue
+        selected[copy.key]=copy to hash
+    }
+    val secondary=if(selected.isEmpty()) null else planDeletion(if(fromCamera) null else connected,
+        selected.values.map { it.first },releases,cameraItems,primary.rawOnly,expandPairs=false,checkActive=active).also {
+        check(it.digests==selected.mapValues { it.value.second }) { CHANGED }
+    }
+    return if(fromCamera) DeletionChoices(secondary,primary) else DeletionChoices(primary,secondary)
 }

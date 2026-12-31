@@ -444,12 +444,11 @@ class Collection(internal val folder: File) {
      * order so a failed card operation cannot expose the phone copy. */
     internal fun changePrivacy(items:List<Item>,card:Card?,marked:Boolean,releases:ReleaseIndex,
                                onMarked:(Set<String>)->Unit={},checkActive:()->Unit={}):Int {
-        val source=items.first().card
-        require(items.all { it.card===source && it.type!=MediaType.VIDEO && it.file.size>0 })
-        require(source==null || source===card)
+        require(items.isNotEmpty() && items.all { (it.card==null || it.card===card) &&
+            it.type!=MediaType.VIDEO && it.file.size>0 })
         val batch=card?.let { ReturnBatch(it,releases) }
         batch?.verify()
-        val hashes=privacyHashes(items,source,checkActive)
+        val hashes=privacyHashes(items,checkActive)
         checkActive()
         val protection=if(marked) privacy.includingMovedPartners(hashes.keys) else emptySet()
         if(marked) {
@@ -472,17 +471,17 @@ class Collection(internal val folder: File) {
         checkActive()
         val batch=ReturnBatch(card,releases)
         batch.verify()
-        val hashes=privacyHashes(items,null,checkActive)
+        val hashes=privacyHashes(items,checkActive)
         val marked=privacy.load()
         check(marked.containsAll(hashes.keys)) { "Privacy changed. Review the selected photos again." }
         val protection=privacy.includingMovedPartners(hashes.keys).intersect(marked)
         return writePrivacy(card,batch,hashes,protection,true,checkActive)
     }
 
-    private fun privacyHashes(items:List<Item>,source:Card?,checkActive:()->Unit):Map<String,Item> {
+    private fun privacyHashes(items:List<Item>,checkActive:()->Unit):Map<String,Item> {
         return items.associate { item ->
             checkActive()
-            if(source!=null) check(source.index[item.file.key]==item.file)
+            item.card?.let { check(it.index[item.file.key]==item.file) }
             val digest=item.open().use { transfer(it,null,item.file.size) { checkActive() } }
             check(item.digest.isEmpty() || item.digest==digest) { "A photo changed. Reopen Gallery." }
             digest to item
@@ -507,15 +506,21 @@ class Collection(internal val folder: File) {
     private fun writePrivacy(card:Card,batch:ReturnBatch,hashes:Map<String,Item>,protection:Set<String>,
                              marked:Boolean,checkActive:()->Unit):Int {
         var matched=0
+        val bySize=card.media.groupBy { it.type to it.size }
+        val checked=hashMapOf<String,String>()
+        fun matches(entry:Entry,hash:String):Boolean {
+            checkActive()
+            return checked.getOrPut(entry.key) {
+                card.drive.open(entry).use { transfer(it,null,entry.size) { checkActive() } }
+            }==hash
+        }
         for((hash,item) in hashes) {
             checkActive()
             if(item.card==null) {
-                // Developed copies may have received a free camera number.
-                val candidates=if(item.developed) card.media else listOfNotNull(card.index[item.file.key])
-                val present=candidates.any { other ->
-                    other.type==item.type && other.size==item.file.size &&
-                        card.drive.open(other).use { transfer(it,null,other.size) { checkActive() } }==hash
-                }
+                // A verified original may be numbered differently on the other device.
+                val preferred=card.index[item.file.key]
+                val present=(preferred!=null && preferred.type==item.type && preferred.size==item.file.size &&
+                    matches(preferred,hash)) || bySize[item.type to item.file.size].orEmpty().any { matches(it,hash) }
                 if(!present && (marked || !movedRawMarker(card,item,hash,checkActive))) continue
             }
             batch.marker(hash,privacy.file(hash),marked,checkActive)

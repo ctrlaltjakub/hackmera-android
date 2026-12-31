@@ -1,5 +1,11 @@
 # Port and verification checklist
 
+## Alpha10 gallery and film checks
+
+Android emulator tests covered the shared timeline, different shots with matching filenames, mixed selections, deletion choices, date filters, film management, automatic RAW matching and one-tap development. Android system gallery tests covered moving existing shared copies into the camera roll, skipping RAW files, keeping marked photos private, rotating and restoring JPEGs, and preserving an externally edited file. The tests used synthetic media.
+
+On a Fairphone 6, the alpha10 development build updated an existing installation with full gallery sharing enabled. Android reported JPEGs and videos in **DCIM/Camera** and no pending transfers. Existing RAW exports stayed in their earlier location. These checks cover local storage. Online backups and the display order in third-party gallery apps can differ.
+
 ## Alpha08 RAW returns and image comparison
 
 On a Fairphone 6 with one 32 GB card, a restricted development build automatically moved one backed-up RAW into an empty private library. It left the JPEG and capture record on the camera. The restriction selected a single test RAW by card identity, path, length and content. The public app has no such test selection. Enabling automatic moves applies to all eligible RAWs.
@@ -170,9 +176,9 @@ Direct imports verify that a file reported as empty really ends at byte zero. Th
 
 [Rotations](../app/src/main/java/computer/jakub/hackmera/media/Rotations.kt) follow the original image contents. Gallery reads the full image when decoding it. A verified JPEG and RAW partner share rotations in Gallery and the editor. Ambiguous matches do not carry the change to another file. An unrelated replacement with the same filename, timestamp and size can have a different rotation. **Save original**, card backups and copies back to the camera preserve the original bytes.
 
-On Android 10 and later, **Show in phone gallery** publishes or reuses a verified copy, then asks Android to open that specific file with a temporary read grant. **Settings → Show imports in Google Photos** is off by default. Enabling it publishes supported files as they are imported from the camera. Importing a ZIP stays private. On Android 8 and 9 use **Save gallery copy** to choose a destination. Other apps with permission can see shared copies. Google Photos decides whether to back them up. Disabling the setting leaves existing copies alone.
+On Android 10 and later, **Settings → Sync to camera roll** includes existing and new JPEGs and videos, including developed JPEGs and media imported from backups. It skips RAW files. Upgrading from alpha08 with sharing enabled requires one tap on **Sync existing photos and videos** to include earlier imports. Manual sharing is available with sync off. On Android 8 and 9 use **Save gallery copy** to choose a destination. Other apps with permission can see shared copies and may back them up online.
 
-A [shared JPEG](../app/src/main/java/computer/jakub/hackmera/media/PhoneGallery.kt) carries the saved rotation in its orientation tag without recompressing pixels. Sharing a new orientation creates a separate copy. Android 10 and later reuse a previously shared copy only after rechecking its contents. DNG and video copies preserve their bytes. Other RAW formats require **Save original**. See [GalleryRotationTest](../app/src/androidTest/java/computer/jakub/hackmera/GalleryRotationTest.kt) and [MediaPublicationTest](../app/src/test/java/computer/jakub/hackmera/MediaPublicationTest.kt).
+A [shared JPEG](../app/src/main/java/computer/jakub/hackmera/media/PhoneGallery.kt) carries the saved rotation in its orientation tag without recompressing pixels. Sync verifies a replacement before retiring a previously synced orientation. Manual exports can keep separate orientations. Sync checks ownership and contents before moving or deleting a copy. Turning sync off leaves existing copies intact. See [GalleryRotationTest](../app/src/androidTest/java/computer/jakub/hackmera/GalleryRotationTest.kt) and [MediaPublicationTest](../app/src/test/java/computer/jakub/hackmera/MediaPublicationTest.kt).
 
 ## Card access
 
@@ -333,7 +339,7 @@ Use a disposable Android emulator with the debug app and its test APK installed.
 python3 -B tools/provider-cycle.py --emulator emulator-5576 --firmware ../hackmera-firmware
 ```
 
-Run the command again with `--delayed-startup` on a separate fresh emulator to check the other first-install choice. Each run verifies the configuration, program digest, filename, time of the startup sound request relative to loading the card module, and backup of the selected program. The guest observes the request to play the chime. It does not record physical audio.
+Run the command again with `--delayed-startup` on a separate fresh emulator to check compatibility with the legacy delayed chime. This is a test variant only. Each run verifies the configuration, program digest, filename, time of the startup sound request relative to loading the card module, and backup of the selected program. The guest observes the request to play the chime. It does not record physical audio.
 
 [StartupSoundTest](../app/src/test/java/computer/jakub/hackmera/StartupSoundTest.kt) covers a card moved between the two installation types. The app uses timing from the same complete, matching startup as the applied settings. A missing or ambiguous timing field leaves the saved preference intact. A sound report cannot authorize a firmware change.
 

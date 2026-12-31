@@ -55,6 +55,37 @@ internal fun Collection.develop(bytes:ByteArray,width:Int,sim:Simulation,key:Str
     } finally { temp.delete() }
 }
 
+/** Restore a missing half beside the other half, even when a user
+ * renumbered that verified exposure on the card. The normal return
+ * preflight still reopens every occupied file and rejects conflicts. */
+internal fun pairedDestinations(camera:Card,items:List<Item>,active:()->Unit):List<Item> {
+    val pairs=verifiedPairs(items,active)
+    if(pairs.isEmpty()) return items
+    val paths=mutableMapOf<String,String>()
+    val checked=mutableMapOf<String,String>()
+    for(photo in items.filter { it.type==MediaType.PHOTO && it.key in pairs }) {
+        val raw=pairs.getValue(photo.key)
+        val pair=listOf(photo,raw)
+        // If either destination is occupied, the ordinary guard verifies
+        // or rejects the group. Never silently work around a collision.
+        if(pair.any { it.file.key in camera.index }) continue
+        val slots=pair.flatMap { item ->
+            camera.media.filter { entry ->
+                entry.type==item.type && entry.size==item.file.size &&
+                    entry.ext==item.file.ext && returnPath.matches(entry.path) &&
+                    checked.getOrPut(entry.key) {
+                        active()
+                        camera.drive.open(entry).use { transfer(it,null,entry.size) { active() } }
+                    }==item.digest
+            }.map { it.base }
+        }.distinct()
+        if(slots.isEmpty()) continue
+        val slot=checkNotNull(slots.singleOrNull()) { "Multiple originals match this shot. Check the camera before copying." }
+        for(item in pair) paths[item.key]=item.file.path.substringBeforeLast('/')+"/"+slot+"."+item.file.ext
+    }
+    return items.map { item -> paths[item.key]?.let { item.copy(file=item.file.copy(path=it)) } ?: item }
+}
+
 /** Preserve every original number. Developed JPEGs are independent photos.
  * Reuse an identical export, otherwise reserve a fresh number across the
  * entire card and batch, including orphan RAWs and capture records. */

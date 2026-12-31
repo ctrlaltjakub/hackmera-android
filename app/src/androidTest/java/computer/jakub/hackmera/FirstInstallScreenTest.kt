@@ -87,29 +87,27 @@ import org.junit.runner.RunWith
         test.runOnIdle { assertEquals(listOf("first"),calls) }
     }
 
-    @Test fun optionalDelayRequiresFreshConsentAndAppearsInTheReview() {
+    @Test fun firstInstallationKeepsTheOriginalStartupSound() {
         show()
-        delay.assertIsOff()
-        boxes[0].performScrollTo().performClick()
-        boxes[1].performScrollTo().performClick()
-        review.assertIsEnabled()
-        delay.performScrollTo().performClick().assertIsOn()
+        delay.assertDoesNotExist()
         reviewBoth()
-        test.onNodeWithText("You chose a delayed startup sound",substring=true).performScrollTo().assertIsDisplayed()
+        test.onNodeWithText("delayed startup sound",substring=true).assertDoesNotExist()
         confirm.performClick()
-        test.runOnIdle { assertEquals(listOf("delayed"),calls) }
+        test.runOnIdle { assertEquals(listOf("first"),calls) }
     }
 
-    @Test fun changingCameraOrLosingTheReferenceResetsTheOptionalDelay() {
+    @Test fun changingCameraOrLosingTheReferenceKeepsStandardStartup() {
         show()
-        delay.performScrollTo().performClick().assertIsOn()
+        delay.assertDoesNotExist()
         test.runOnIdle { camera.value="second" }
-        delay.assertIsOff().performScrollTo().performClick()
+        delay.assertDoesNotExist()
         test.runOnIdle { verified.value=false }
         delay.assertDoesNotExist()
         test.runOnIdle { verified.value=true }
-        delay.assertIsOff()
-        assertReset()
+        delay.assertDoesNotExist()
+        reviewBoth()
+        confirm.performClick()
+        test.runOnIdle { assertEquals(listOf("second"),calls) }
     }
 
     @Test fun changingTheSelectedCameraClosesTheDialogAndForgetsBothApprovals() {

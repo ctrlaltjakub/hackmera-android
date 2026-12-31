@@ -2,8 +2,45 @@ package computer.jakub.hackmera.ui
 
 import java.time.*
 import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
 import java.time.format.FormatStyle
 import java.util.Locale
+
+internal enum class DateField(val label:String) { DAY("day"), MONTH("month"), YEAR("year") }
+
+/** Split the phone's short date into three independently tappable numbers.
+ * The gallery stores Gregorian dates, including dates read directly from EXIF. */
+internal class ShortDate(pattern:String?,locale:Locale) {
+    val order:List<DateField>
+    val separators:List<String>
+    private val format:Map<DateField,DateTimeFormatter>
+    init {
+        val source=pattern.orEmpty().replace(Regex("'[^']*'"),"")
+        val runs=Regex("d+|M+|L+|y+").findAll(source).toList()
+        val fields=runs.map {
+            when(it.value.first()) {
+                'd' -> DateField.DAY
+                'y' -> DateField.YEAR
+                else -> DateField.MONTH
+            }
+        }
+        val valid=fields.size==3 && fields.distinct().size==3
+        order=if(valid) fields else DateField.entries
+        separators=if(valid) runs.zipWithNext { a,b ->
+            source.substring(a.range.last+1,b.range.first).trim().ifEmpty { "." }
+        } else listOf(".",".")
+        format=order.mapIndexed { i,field ->
+            val length=if(valid) runs[i].value.length else 2
+            val part=when(field) {
+                DateField.DAY -> if(length==1) "d" else "dd"
+                DateField.MONTH -> if(length==1) "M" else "MM"
+                DateField.YEAR -> if(length==2) "uu" else "uuuu"
+            }
+            field to DateTimeFormatter.ofPattern(part,locale).withDecimalStyle(DecimalStyle.of(locale))
+        }.toMap()
+    }
+    fun number(date:LocalDate,field:DateField):String=date.format(format.getValue(field))
+}
 
 /** A partially specified date is an inclusive period. Keep the chosen precision
  * when editing either endpoint, including February in leap years. */
@@ -36,6 +73,23 @@ internal data class DateWindow(val from:DatePart?=null,val to:DatePart?=null,
         val touched=edited or if(end) 2 else 1
         return DateWindow(if(!end || edited and 1==0) part else from,
             if(end || edited and 2==0) part else to,edited=touched)
+    }
+    fun date(end:Boolean,today:LocalDate):LocalDate=(if(end) to?.end else from?.start) ?: today
+    // Leaving edited at zero means either endpoint can still be chosen first.
+    fun startingToday(today:LocalDate):DateWindow {
+        if(from!=null && to!=null) return this
+        val part=DatePart(today.year,today.monthValue,today.dayOfMonth)
+        return DateWindow(part,part)
+    }
+    fun changeField(end:Boolean,field:DateField,value:Int,today:LocalDate):DateWindow {
+        val current=date(end,today)
+        // LocalDate clamps the day for short months and non-leap years.
+        val next=when(field) {
+            DateField.DAY -> current.withDayOfMonth(value)
+            DateField.MONTH -> current.withMonth(value)
+            DateField.YEAR -> current.withYear(value)
+        }
+        return choose(end,DatePart(next.year,next.monthValue,next.dayOfMonth))
     }
     fun includes(value:LocalDate?):Boolean {
         if(unknown) return value==null

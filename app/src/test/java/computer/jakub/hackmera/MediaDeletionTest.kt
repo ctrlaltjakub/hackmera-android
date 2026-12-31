@@ -106,6 +106,46 @@ class MediaDeletionTest {
         }
     }
 
+    @Test fun oneMixedReviewIncludesBothSidesButOnlyExactCopiesAndTheirOwnPartners() {
+        val drive=paired()
+        val localOnly=library.import(drive.card().item(jpg))
+        val second="DCIM/PICT0003.JPG"
+        drive.put(second,pixels+1.toByte())
+        val imported=library.import(drive.card().item(second))
+        drive.put(jpg,pixels+2.toByte())
+        drive.put(avi,pixels+3.toByte())
+        val current=drive.card()
+        val choices=library.planGalleryRemoval(listOf(localOnly,imported,current.item(avi)),current,releases)
+        val phone=checkNotNull(choices.phone)
+        val camera=checkNotNull(choices.camera)
+        assertEquals(setOf(localOnly,imported),phone.items.toSet())
+        assertEquals(setOf(avi,second),camera.items.map { it.file.path }.toSet())
+        assertNull(camera.execute().failure)
+        assertEquals(setOf(jpg,raw),drive.card().items().map { it.file.path }.toSet())
+        assertEquals(setOf(localOnly,imported),library.scan().toSet())
+        assertNull(phone.execute().failure)
+        assertTrue(library.scan().isEmpty())
+    }
+
+    @Test fun oneMixedPrivacyChangeVerifiesCameraAndPrivateOriginals() {
+        val drive=camera()
+        drive.put(jpg)
+        val saved=library.import(drive.card().item(jpg))
+        val second="DCIM/PICT0003.JPG"
+        drive.put(second,pixels+1.toByte())
+        val card=drive.card()
+        val remote=card.item(second)
+        assertEquals(2,library.changePrivacy(listOf(saved,remote),card,true,releases))
+        assertTrue(library.privacy.load().contains(saved.digest))
+        assertTrue(library.privacy.load().contains((pixels+1.toByte()).sha256()))
+        assertThrows(IllegalArgumentException::class.java) {
+            library.changePrivacy(listOf(saved,remote),drive.card(),false,releases)
+        }
+        val fresh=drive.card()
+        assertEquals(2,library.changePrivacy(listOf(fresh.item(second),saved),fresh,false,releases))
+        assertTrue(library.privacy.load().isEmpty())
+    }
+
     @Test fun explicitDuplicatesAreRemovedOnceAndCannotBeReplayedOnANewFile() {
         val drive=paired()
         drive.put(avi)
@@ -942,5 +982,82 @@ class MediaDeletionTest {
         result.assertStopped(1)
         assertEquals(1,drive.card().raw)
         assertArrayEquals(dng,drive.root.resolve(drive.card().items().single { it.type==MediaType.RAW }.file.path).readBytes())
+    }
+    @Test fun locationChoiceCanRemoveEitherSideOrBothWithTheReviewedCompanion() {
+        for(mode in 0..2) {
+            val drive=paired()
+            val card=drive.card()
+            val isolated=Collection(folder.newFolder())
+            val stored=card.items().map { isolated.import(it) }
+            val source=if(mode==1) card.item(jpg) else stored.first { it.type==MediaType.RAW }
+            val plans=isolated.deletionChoices(isolated.planDeletion(source.card,listOf(source),releases),card,releases)
+            val phone=checkNotNull(plans.phone)
+            val camera=checkNotNull(plans.camera)
+            assertEquals(2,camera.items.size)
+            assertEquals(2,phone.items.size)
+            if(mode==2) camera.recheck {}
+            if(mode!=1) assertNull(phone.execute().failure)
+            if(mode!=0) assertNull(camera.execute().failure)
+            for(name in listOf(jpg,raw,hmr)) assertEquals(mode==0,drive.root.resolve(name).exists())
+            assertEquals(if(mode==1) 2 else 0,isolated.scan().size)
+        }
+    }
+
+    @Test fun rawOnlyOnBothLeavesJpegAndItsRecordOnBoth() {
+        val drive=paired()
+        val card=drive.card()
+        val originals=card.items().map { library.import(it) }
+        val plans=library.deletionChoices(library.planDeletion(null,originals,releases,rawOnly=true),card,releases)
+        assertNull(checkNotNull(plans.phone).execute().failure)
+        assertNull(checkNotNull(plans.camera).execute().failure)
+        assertEquals(jpg,library.scan().single().file.key)
+        assertEquals(jpg,drive.card().items().single().file.key)
+        assertArrayEquals(record(),drive.root.resolve(hmr).readBytes())
+        assertArrayEquals(record(),library.scan().single().captureBytes())
+    }
+
+    @Test fun oppositePlanNeverExpandsBeyondMatchingFilesAndChecksAgainBeforeRemoval() {
+        val drive=paired()
+        val card=drive.card()
+        val saved=library.import(card.item(jpg))
+        val plans=library.deletionChoices(plan(null,saved),card,releases)
+        val camera=checkNotNull(plans.camera)
+        assertEquals(jpg,camera.items.single().file.key)
+        drive.root.resolve(jpg).replaceLastByte()
+        assertThrows(IllegalStateException::class.java) { camera.recheck {} }
+        camera.execute().assertStopped()
+        assertNull(library.deletionChoices(plan(null,saved),drive.card(),releases).camera)
+        assertTrue(drive.root.resolve(raw).isFile)
+        assertTrue(saved.local!!.isFile)
+    }
+
+    @Test fun renamedOriginalSharesPrivacyAndDeletionButAReusedNumberDoesNot() {
+        val drive=camera()
+        val path=drive.put(jpg)
+        val local=library.import(drive.card().item(jpg))
+        val newName="DCIM/PICT0088.JPG"
+        check(path.renameTo(drive.root.resolve(newName)))
+        drive.put(jpg).replaceLastByte()
+        assertEquals(1,library.changePrivacy(listOf(local),drive.card(),true,releases))
+        assertEquals(1,drive.card().files.count { it.privacyMarker })
+        assertEquals(1,library.changePrivacy(listOf(local),drive.card(),false,releases))
+        val review=library.deletionChoices(plan(null,local),drive.card(),releases)
+        assertEquals(newName,review.camera!!.items.single().file.path)
+        assertNull(review.camera!!.execute().failure)
+        assertTrue(path.isFile)
+        assertTrue(local.local!!.exists())
+    }
+
+    @Test fun returningMissingRawToRenumberedJpegAddsOnlyTheMissingOriginal() {
+        val drive=paired()
+        val originals=drive.card().items().map { library.import(it) }
+        check(drive.root.resolve(raw).delete())
+        for(old in listOf(jpg,hmr)) check(drive.root.resolve(old).renameTo(drive.root.resolve(old.replace("0001","0088"))))
+        val card=drive.card()
+        val batch=pairedDestinations(card,originals) {}
+        assertEquals(setOf("PICT0088"),batch.map { it.file.base }.toSet())
+        assertEquals(1,library.returnTo(card,batch,releases))
+        assertEquals(2,drive.card().items().size)
+        assertArrayEquals(dng,drive.root.resolve(raw.replace("0001","0088")).readBytes())
     }
 }

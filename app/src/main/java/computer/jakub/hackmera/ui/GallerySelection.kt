@@ -13,12 +13,14 @@ internal class GallerySelection:ViewModel() {
         val keys=mutableStateOf(emptySet<String>())
     }
     private var lastSource=WeakReference<Any>(null)
+    private var lastPhone=WeakReference<Any>(null)
     private var lastSession=""
     private var selection=Selection()
-    fun current(visit:String,source:Any?,type:MediaType?,revision:Long):Selection {
+    fun current(visit:String,source:Any?,type:MediaType?,revision:Long,phone:Any?=null):Selection {
         val session="$visit-$type-$revision"
-        if(lastSource.get()!==source || lastSession!=session) {
+        if(lastSource.get()!==source || lastSession!=session || lastPhone.get()!==phone) {
             lastSource=WeakReference<Any>(source)
+            lastPhone=WeakReference<Any>(phone)
             lastSession=session
             selection=Selection()
         }

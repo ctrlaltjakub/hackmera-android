@@ -54,21 +54,27 @@ import org.junit.runner.RunWith
                 hub.active=two.id
             }
             test.onNodeWithText(two.name).performClick()
-            for(item in added) test.onNodeWithContentDescription("Delete "+item.name).assertExists()
-            val remove=test.onNodeWithContentDescription("Delete "+one.name)
-            remove.performScrollTo().performClick()
+            test.onNodeWithText("Delete simulation").assertDoesNotExist()
+            test.onNodeWithText("Export PNG").assertDoesNotExist()
+            for(item in added) test.onNodeWithContentDescription("More options for "+item.name).assertExists()
+            fun delete(film:Simulation) {
+                test.onNodeWithContentDescription("More options for "+film.name).performScrollTo().performClick()
+                test.onNodeWithText("Export PNG").assertIsEnabled()
+                test.onNodeWithText("Delete simulation").performClick()
+            }
+            delete(one)
             test.onNodeWithText("Delete simulation?").assertIsDisplayed()
             test.onNodeWithText("Cancel").performClick()
             test.runOnIdle { assertEquals(before+added,hub.library) }
-            remove.performClick()
+            delete(one)
             test.onNodeWithText("Delete").performClick()
             test.runOnIdle {
                 assertEquals(before+listOf(two,three),hub.library)
                 assertEquals(two.id,hub.active)
             }
-            test.onNodeWithContentDescription("Delete "+two.name).performScrollTo().performClick()
+            delete(two)
             test.onNodeWithText("Delete").performClick()
-            test.onNodeWithText("On this phone").assertExists()
+            test.onNodeWithText("Connect your camera",substring=true).assertExists()
             test.runOnIdle {
                 assertEquals(before+three,hub.library)
                 assertEquals(three.id,hub.active)
@@ -78,12 +84,50 @@ import org.junit.runner.RunWith
         }
     }
 
+    @Test fun overflowEditsTheTappedFilmAndDuplicatesItsSavedSettingsIndependently() {
+        open()
+        val before=test.runOnIdle { hub.library }
+        val original=Simulation.example().copy(name="Menu test",id="menuTest")
+        val unrelated=Simulation("Other film")
+        try {
+            test.runOnIdle { hub.save(original);hub.save(unrelated) }
+            test.onNodeWithContentDescription("Library").performClick()
+            test.onNodeWithContentDescription("More options for Menu test").performScrollTo().performClick()
+            test.onNodeWithText("Edit name and icon").performClick()
+            test.onNode(hasSetTextAction()).performTextReplacement("New name")
+            test.onNodeWithText("Edit icon").performScrollTo().performClick()
+            test.onNodeWithContentDescription("Clear icon").performClick()
+            test.onNodeWithText("Save icon").performClick()
+            test.onNodeWithText("Save").performClick()
+            val saved=test.runOnIdle {
+                val expected=original.copy(name="New name",icon=List(256){0})
+                assertEquals(unrelated.id,hub.active)
+                assertEquals(before+listOf(expected,unrelated),hub.library)
+                expected
+            }
+            test.onNodeWithContentDescription("More options for New name").performScrollTo().performClick()
+            test.onNodeWithText("Duplicate").performClick()
+            test.onNode(hasSetTextAction()).assertTextContains("New name copy")
+            test.onNodeWithText("Save").performClick()
+            test.runOnIdle {
+                val duplicate=hub.library.last()
+                assertEquals(duplicate.id,hub.active)
+                assertNotEquals(saved.id,duplicate.id)
+                assertEquals(saved.copy(id=duplicate.id,name="New name copy"),duplicate)
+                hub.save(duplicate.copy(values=neutral))
+                assertEquals(saved,hub.library.single { it.id==saved.id })
+            }
+        } finally {
+            test.runOnIdle { hub.library.filter { it !in before }.forEach(hub::remove) }
+        }
+    }
+
     @Test fun drawingBeforeSavingIsProvisionalAndChangingTheNamePreservesManualPixels() {
         open()
         val before=test.runOnIdle { hub.library }
         val title="Evening study"
         try {
-            if(before.isNotEmpty()) test.onNodeWithText("Library").performClick()
+            if(before.isNotEmpty()) test.onNodeWithContentDescription("Library").performClick()
             test.onNodeWithText("New").performClick()
             test.onNodeWithText("Edit icon").assertExists()
             test.onNode(hasSetTextAction()).performTextReplacement("Sky")
@@ -111,7 +155,7 @@ import org.junit.runner.RunWith
     @Test fun cancellingTheNameAfterAnIconEditDoesNotCreateAFilm() {
         open()
         val before=test.runOnIdle { hub.library }
-        if(before.isNotEmpty()) test.onNodeWithText("Library").performClick()
+        if(before.isNotEmpty()) test.onNodeWithContentDescription("Library").performClick()
         test.onNodeWithText("New").performClick()
         test.onNode(hasSetTextAction()).performTextReplacement("Noon")
         test.onNodeWithText("Edit icon").performScrollTo().performClick()
@@ -129,7 +173,7 @@ import org.junit.runner.RunWith
         val photo=test.onNodeWithContentDescription(frame.name).fetchSemanticsNode().boundsInRoot
         val edit=test.onNodeWithContentDescription("Edit pixel icon")
         assertTrue(photo.right<=edit.fetchSemanticsNode().boundsInRoot.left)
-        val save=test.onNodeWithText("Save JPEG").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val save=test.onNodeWithText("Develop").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue(photo.bottom>=save.bottom)
         edit.performClick()
         val canvas=test.onNode(hasContentDescription("16 by 16",substring=true)).fetchSemanticsNode().boundsInRoot

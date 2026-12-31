@@ -94,12 +94,14 @@ class GalleryWorkflowTest {
         return out.toByteArray()
     }
 
-    private fun open(count:Int=5) {
+    private fun fixture(count:Int,writable:Boolean=false,imports:Int=count) {
         library=computer.jakub.hackmera.media.Collection(folder.root.resolve("gallery"))
         val files=(0 until count).associate { "DCIM/PICT"+(it+1).toString().padStart(4,'0')+".JPG" to landscape(it) }
         val drive=object:Drive {
             override val id="fixture"
-            override val canWrite=false
+            // A writable fixture advertises copy support to the UI only.
+            // All mutation methods below remain hard failures.
+            override val canWrite=writable
             override fun children(folder:Entry?):List<Entry> {
                 if(folder==null) return listOf(Entry("DCIM","DCIM",0,0,true))
                 return files.entries.mapIndexed { i,(name,bytes) ->
@@ -114,7 +116,11 @@ class GalleryWorkflowTest {
             override fun writeNew(file:Entry,write:(OutputStream)->Unit):Unit=error("Unexpected write")
         }
         card=inspect(drive,ReleaseIndex(app.assets.open("legacy.json").bufferedReader().use {it.readText()}))
-        card.items().forEach { library.import(it) }
+        card.items().take(imports).forEach { library.import(it) }
+    }
+
+    private fun open(count:Int=5) {
+        fixture(count)
         test.setContent {
             hub=viewModel<Hub> { Hub(app) }
             Hackmera(hub)
@@ -139,23 +145,83 @@ class GalleryWorkflowTest {
         test.waitUntil(10000) { test.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun matchingPhonePhotosHaveNoCopyToCameraActionInViewerOrBatch() {
+        fixture(2,writable=true)
+        assertTrue(card.writable)
+        test.setContent {
+            hub=viewModel<Hub> { Hub(app) }
+            Theme { GalleryLibrary(hub,card,hub.phone,{},{},initialSource=1) }
+        }
+        val matched=hasContentDescription("PICT0001.JPG") and hasStateDescription("On phone and camera")
+        waitFor(matched)
+        test.onNode(matched).performClick()
+        waitFor(hasText("On camera"))
+        test.onNodeWithText("Copy to camera",substring=true).assertDoesNotExist()
+        test.onNodeWithContentDescription("Back").performClick()
+        waitFor(matched)
+        test.onNode(matched).performTouchInput { longClick() }
+        test.onNodeWithText("Select all").performClick()
+        waitFor(hasText("Already on camera"))
+        test.onNodeWithText("Copy to camera",substring=true).assertDoesNotExist()
+    }
+
+    @Test fun oneTimelineMergesVerifiedCopiesAndKeepsBothTransferDirectionsDistinct() {
+        fixture(3,writable=true,imports=2)
+        val cardView=card.copy(index=card.index.filterValues { it.name!="PICT0002.JPG" })
+        test.setContent {
+            hub=viewModel<Hub> { Hub(app) }
+            Theme { GalleryLibrary(hub,cardView,hub.phone,{},{}) }
+        }
+        val synced=hasContentDescription("PICT0001.JPG") and hasStateDescription("On phone and camera")
+        val cameraOnly=hasContentDescription("PICT0003.JPG") and hasStateDescription("Camera only")
+        waitFor(synced)
+        waitFor(cameraOnly)
+        test.onNodeWithText("Phone").assertDoesNotExist()
+        test.onNodeWithText("Camera").assertDoesNotExist()
+        for(i in 1..3) test.onAllNodesWithContentDescription("PICT000$i.JPG").assertCountEquals(1)
+        test.onNodeWithText("New · 1").performClick()
+        test.onNode(cameraOnly).assertIsDisplayed()
+        test.onNode(synced).assertDoesNotExist()
+        test.onNodeWithContentDescription("PICT0002.JPG").assertDoesNotExist()
+        test.onNodeWithText("New · 1").performClick()
+        test.onNode(synced).performTouchInput { longClick() }
+        test.onNodeWithText("Select all").performClick()
+        test.onNodeWithText("1 to import · 1 to copy to camera").assertExists()
+        test.onNodeWithText("Copy to camera").performClick()
+        test.onNodeWithText("Copy one file to the camera",substring=true).assertExists()
+        test.onNodeWithText("Cancel").performClick()
+    }
+
     @Test fun importCheckNeverOffersToImportDuringAPrivacyRescan() {
         val jpeg=Item(Entry("DCIM/PICT0001.JPG","one",300,10))
         val raw=Item(Entry("RAW/PICT0001.DNG","two",1000,10))
         val status=mutableStateOf<Map<String,ImportCheck>?>(null)
         val saved=mapOf(jpeg.key to ImportCheck("jpg",true),raw.key to ImportCheck("raw",true))
+        var imported:List<Item>?=null
         test.setContent { Theme {
-            ViewerImport(true,status.value,mapOf(jpeg.key to raw),jpeg,true) { fail("unexpected import") }
+            ViewerImport(true,status.value,mapOf(jpeg.key to raw,raw.key to jpeg),jpeg,true) { imported=it }
         } }
         val action=test.onNodeWithText("Import JPEG + RAW")
         for(state in listOf(saved,null,saved,saved-raw.key)) {
             test.runOnIdle { status.value=state }
             action.assertDoesNotExist()
             test.onNodeWithText("Import to phone").assertDoesNotExist()
+            test.onNodeWithText("Import missing",substring=true).assertDoesNotExist()
             if(state==saved) test.onNodeWithText("JPEG and RAW on phone").assertIsDisplayed()
         }
         test.runOnIdle { status.value=saved+(raw.key to ImportCheck("raw",false)) }
-        action.assertIsDisplayed()
+        test.onNodeWithText("Import missing RAW").performClick()
+        test.runOnIdle {
+            assertEquals(listOf(raw),imported)
+            status.value=saved+(jpeg.key to ImportCheck("jpg",false))
+        }
+        test.onNodeWithText("Import missing JPEG").performClick()
+        test.runOnIdle {
+            assertEquals(listOf(jpeg),imported)
+            status.value=saved.mapValues { it.value.copy(saved=false) }
+        }
+        action.performClick()
+        test.runOnIdle { assertEquals(listOf(jpeg,raw),imported) }
     }
 
     @Test fun adjacentPageBecomesCurrentWithoutAThumbnailOrSecondDecode() {
@@ -302,6 +368,14 @@ class GalleryWorkflowTest {
         waitFor(paired)
         test.onNodeWithContentDescription(raw.file.name).assertDoesNotExist()
         test.onNode(paired).performClick()
+        val add=hasContentDescription("Add to favorites") and isEnabled()
+        val remove=hasContentDescription("Remove from favorites") and isEnabled()
+        waitFor(add)
+        test.onNode(add).performClick()
+        waitFor(remove)
+        test.runOnIdle { assertEquals(setOf(jpeg.digest,raw.digest),hub.starred) }
+        test.onNode(remove).performClick()
+        test.runOnIdle { assertTrue(hub.starred.isEmpty()) }
         test.onNodeWithText("RAW").performScrollTo().performClick()
         waitFor(hasText(raw.file.name))
         test.onNodeWithText("Delete RAW only").performScrollTo().performClick()
@@ -498,15 +572,15 @@ class GalleryWorkflowTest {
             hub.useFrame(computer.jakub.hackmera.film.Frame(
                 raw=ByteArray(1152000),width=800,name="PRIVATE.DNG",rotationKey="original:$hash"))
         }
-        test.onNodeWithText("Simulations").performClick()
+        test.onNodeWithText("Films").performClick()
         waitFor(hasText("Tap to reveal · NSFW"))
-        test.onNodeWithText("Save JPEG").assertDoesNotExist()
+        test.onNodeWithText("Develop").assertDoesNotExist()
         test.onNodeWithText("Tap to reveal · NSFW").performScrollTo().performClick()
-        test.onNodeWithText("Save JPEG").assertExists()
+        test.onNodeWithText("Develop").assertExists()
         test.onNodeWithText("Settings").performClick()
-        test.onNodeWithText("Simulations").performClick()
+        test.onNodeWithText("Films").performClick()
         waitFor(hasText("Tap to reveal · NSFW"))
-        test.onNodeWithText("Save JPEG").assertDoesNotExist()
+        test.onNodeWithText("Develop").assertDoesNotExist()
     }
 
     @Test fun maskedRawCannotOpenInStudioBeforeReveal() {

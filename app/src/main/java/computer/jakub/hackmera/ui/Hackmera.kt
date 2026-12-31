@@ -43,7 +43,7 @@ import java.io.File
 
 private enum class Tab(val title:String, val mark: Mark) {
     CAMERA("Camera",Mark.Camera), GALLERY("Gallery",Mark.Photos),
-    STUDIO("Simulations",Mark.Film), SETTINGS("Settings",Mark.Tune)
+    STUDIO("Films",Mark.Film), SETTINGS("Settings",Mark.Tune)
 }
 
 // Place transient status above the active controls. An earlier success
@@ -137,7 +137,7 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
                 VerticalDivider(color=colors.onSurface.copy(.18f))
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
-                val inlineProgress=tab==Tab.GALLERY && hub.busy!=null &&
+                val inlineProgress=hub.syncingChanges || tab==Tab.GALLERY && hub.busy!=null &&
                     hub.busy !in listOf("Saving and verifying","Checking backup","Importing originals","Moving RAWs to this phone","Saving developed JPEGs","Preparing to share")
                 Column(Modifier.fillMaxSize()) {
                     if (hub.busy!=null && !inlineProgress) {
@@ -149,7 +149,7 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
                         if(hub.progress>0f) LinearProgressIndicator(progress={hub.progress},modifier=Modifier.fillMaxWidth())
                         else LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    if(!immersive) SyncStrip(hub)
+                    if(!immersive || hub.syncingChanges) SyncStrip(hub)
                     holder.SaveableStateProvider(tab.name) {
                         when(tab) {
                             Tab.CAMERA -> key(hub.pendingCheck!=null) {
@@ -175,7 +175,7 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
                     }
                 }
                 // Gallery operations should never move the image or the next tap target.
-                if(inlineProgress) {
+                if(inlineProgress && !hub.syncingChanges) {
                     val label=hub.busy.orEmpty()
                     LinearProgressIndicator(modifier=Modifier.fillMaxWidth().align(Alignment.TopCenter)
                         .semantics { this.contentDescription=label })
@@ -463,7 +463,7 @@ internal const val RemoteToFiles="Stop recording and wait for saving to finish. 
         } else {
             val live=hub.live.report
             val space=if(card.freeBytes!=null) sizeLabel(card.freeBytes)+" free"+
-                (card.shotsLeft?.let { " · about $it more shots" } ?: "")
+                (card.shotsLeft?.let { " · about $it more shots"+if(card.shotsIncludeRaw) " (JPEG + RAW)" else "" } ?: "")
                 else sizeLabel(card.mediaBytes)+" of photos and videos"
             CameraOverview(live?.let { "Hackmera ${it.version}" } ?: "Camera card",live?.battery,
                 listOf("Photos" to card.photos,"RAW" to card.raw,"Videos" to card.videos),

@@ -88,7 +88,7 @@ private fun DeletedOriginal.dates():String=buildString {
     }
     if(confirm) AlertDialog(onDismissRequest={confirm=false},
         title={Title("Move RAWs automatically?")},
-        text={Column(Modifier.verticalScroll(rememberScrollState())) { Copy("Open Hackmera before plugging in the camera. Allow USB access so Hackmera can verify the camera. From the next connection, Hackmera will copy RAWs into Gallery → Phone, check each copy and permanently delete the verified RAWs from the camera card. JPEGs and videos stay on the card.\n\nYour phone may hold the only copy. Back up important RAWs before clearing app data or uninstalling Hackmera.") } },
+        text={Column(Modifier.verticalScroll(rememberScrollState())) { Copy("Open Hackmera before plugging in the camera. Allow USB access so Hackmera can verify the camera. From the next connection, Hackmera will copy RAWs into the phone’s Hackmera gallery, check each copy and permanently delete the verified RAWs from the camera card. JPEGs and videos stay on the card.\n\nYour phone may hold the only copy. Back up important RAWs before clearing app data or uninstalling Hackmera.") } },
         confirmButton={Button(onClick={confirm=false;hub.allowAutomaticRawMove(true)}) { Text("Turn on moves") }},
         dismissButton={TextButton(onClick={confirm=false}) { Text("Cancel") }})
 }

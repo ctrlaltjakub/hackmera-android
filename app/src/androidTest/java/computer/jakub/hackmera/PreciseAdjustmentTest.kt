@@ -17,7 +17,7 @@ import org.junit.runner.RunWith
         val hub=test.runOnIdle { ViewModelProvider(test.activity)[Hub::class.java] }
         val original=test.runOnIdle { hub.library.first { it.id==hub.active } }
         try {
-            test.onNodeWithText("Simulations").performClick()
+            test.onNodeWithText("Films").performClick()
             val entry=test.onNodeWithContentDescription("Edit Exposure value")
             entry.performClick()
             val field=test.onNode(hasSetTextAction()).assertIsDisplayed()

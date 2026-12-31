@@ -112,6 +112,7 @@ data class Card(
     val raw = media.count { it.type == MediaType.RAW }
     val videos = media.count { it.type == MediaType.VIDEO }
     val mediaBytes = media.sumOf { it.size.coerceAtLeast(0) }
+    val shotsIncludeRaw get() = installed && config?.settings?.raw==true
     val shotsLeft: Long? get() {
         // A truncated thumbnail or placeholder should never make a nearly
         // full drive look empty. Use recent camera JPEGs on the SD card only.
@@ -124,7 +125,7 @@ data class Card(
             it.type==MediaType.PHOTO && it.key.startsWith("DCIM/") && it.size in 4096L..4_194_304L
         }.take(12).map { allocated(it.size) }.toList().average()
         if(!jpeg.isFinite()) return null
-        val raw=if(installed && config?.settings?.raw==true) allocated(740L+1280*720*2) else 0L
+        val raw=if(shotsIncludeRaw) allocated(740L+1280*720*2) else 0L
         val record=if(installed && lastReport==null) allocated(100L) else 0L
         return free/(jpeg.toLong()+raw+record)
     }

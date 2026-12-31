@@ -44,6 +44,7 @@ import org.junit.runner.RunWith
         fun awaitColour(name:String) {
             test.waitUntil(5000) { test.onAllNodesWithContentDescription(name).fetchSemanticsNodes().size==1 }
         }
+        test.onNodeWithText("Dominant colours – tap to copy",ignoreCase=true).assertExists()
         awaitColour("Copy #ff0000")
         test.onNodeWithContentDescription("Copy #ff0000")
             .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performTouchInput { click() }

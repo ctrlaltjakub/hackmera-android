@@ -113,8 +113,11 @@ import java.time.format.FormatStyle
             test.onNodeWithContentDescription("Filter by date").performClick()
             if(label=="Date unknown") test.onNode(hasText(label) and hasAnyAncestor(isDialog())).performScrollTo().performClick()
             else {
-                test.onNode(hasText("2024") and hasClickAction()).performScrollTo().performClick()
+                test.onNodeWithContentDescription("From year").performClick()
+                test.onNodeWithContentDescription("Year 2024").performScrollTo().performClick()
+                test.onNodeWithContentDescription("From month").performClick()
                 test.onNodeWithText("Feb").performScrollTo().performClick()
+                test.onNodeWithContentDescription("From day").performClick()
                 test.onNodeWithContentDescription(label).performScrollTo().performClick()
             }
             test.onNodeWithText("Show 1 file").performClick()
@@ -244,7 +247,7 @@ import java.time.format.FormatStyle
             val hub=viewModel<Hub> { Hub(app) }
             Theme { GalleryLibrary(hub,camera.value,entries,{},{}) }
         }
-        test.onNodeWithText("Phone").performClick()
+        test.onNodeWithText("Phone").assertDoesNotExist()
         test.onNodeWithText("Select").performClick()
         val send=test.onNodeWithText("Copy to camera",substring=true)
         test.onNodeWithContentDescription(privatePhoto.file.name).performClick()

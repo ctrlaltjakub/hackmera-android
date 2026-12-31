@@ -17,7 +17,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import computer.jakub.hackmera.Hub
-import computer.jakub.hackmera.camera.cameraCopy
 import computer.jakub.hackmera.film.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -57,13 +56,11 @@ private val proofLock=Mutex()
 
 @Composable internal fun StudioSheet(hub:Hub,active:Simulation,frame:Frame,close:()->Unit,
                                      compare:(FilmVersion)->Unit) {
-    val card=hub.card?.takeIf { it.installed }
     val local=hub.library
-    val camera=card?.config?.films.orEmpty()
     val turns=hub.rotation(frame.rotationKey)
-    fun open(film:Simulation,duplicate:Boolean=false) {
-        if(hub.library!==local || (film !in local && hub.card!==card)) return
-        if(film in local) hub.active=film.id else hub.save(film,duplicate)
+    fun open(film:Simulation) {
+        if(hub.library!==local || film !in local) return
+        hub.active=film.id
         close()
     }
     Column(Modifier.fillMaxSize().padding(horizontal=14.dp)) {
@@ -73,37 +70,27 @@ private val proofLock=Mutex()
         }
         Text("Tap a photo to open its film or compare it with ${active.name}.",
             fontSize=14.sp,modifier=Modifier.padding(bottom=8.dp))
-        CameraLibrary(card ?: Unit,local,open=::open) { pick ->
-            LazyVerticalGrid(GridCells.Adaptive(142.dp),contentPadding=PaddingValues(bottom=20.dp),
-                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                fun LazyGridScope.section(title:String,films:List<Simulation>,tap:(Simulation)->Unit) {
-                    if(films.isEmpty()) return
-                    item(span={GridItemSpan(maxLineSpan)}) {
-                        SmallLabel(title,MaterialTheme.colorScheme.secondary)
-                    }
-                    items(films) { film ->
-                        val current=film===active
-                        Surface(shape=RoundedCornerShape(14.dp),
-                            border=BorderStroke(if(current)2.dp else 1.dp,
-                                if(current)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface.copy(.18f))) {
-                            Column {
-                                Column(Modifier.clickable { tap(film) }.semantics { selected=current }) {
-                                    StudioProof(frame,turns,film.values,
-                                        Modifier.fillMaxWidth().aspectRatio(if(turns%2==0)4f/3 else 3f/4))
-                                    Text(film.name,fontWeight=FontWeight.SemiBold,maxLines=2,
-                                        overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp))
-                                }
-                                TextButton(onClick={
-                                    compare(FilmVersion(film.name,film.values.toList()))
-                                },modifier=Modifier.fillMaxWidth().semantics {
-                                    contentDescription="Compare with ${film.name}"
-                                }) { Text(if(current)"Pin current look" else "Compare") }
-                            }
+        LazyVerticalGrid(GridCells.Adaptive(142.dp),contentPadding=PaddingValues(bottom=20.dp),
+            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            items(local,key={it.id}) { film ->
+                val current=film===active
+                Surface(shape=RoundedCornerShape(14.dp),
+                    border=BorderStroke(if(current)2.dp else 1.dp,
+                        if(current)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface.copy(.18f))) {
+                    Column {
+                        Column(Modifier.clickable { open(film) }.semantics { selected=current }) {
+                            StudioProof(frame,turns,film.values,
+                                Modifier.fillMaxWidth().aspectRatio(if(turns%2==0)4f/3 else 3f/4))
+                            Text(film.name,fontWeight=FontWeight.SemiBold,maxLines=2,
+                                overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(horizontal=10.dp,vertical=6.dp))
                         }
+                        TextButton(onClick={
+                            compare(FilmVersion(film.name,film.values.toList()))
+                        },modifier=Modifier.fillMaxWidth().semantics {
+                            contentDescription="Compare with ${film.name}"
+                        }) { Text(if(current)"Pin current look" else "Compare") }
                     }
                 }
-                section("On this phone",local) { open(it) }
-                section("On camera",camera.filter { local.cameraCopy(it)==null },pick)
             }
         }
     }

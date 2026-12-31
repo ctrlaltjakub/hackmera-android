@@ -5,7 +5,7 @@ import java.util.UUID
 
 /** Compare the precise name, artwork and settings the camera can store.
  * RGB888 on the phone and RGB565 on the display round differently. */
-private fun Simulation.sameLook(other: Simulation): Boolean {
+internal fun Simulation.sameLook(other: Simulation): Boolean {
     // CardFormat trims the 19-character field, which can end inside a longer name.
     if (values != other.values || cameraName.trim() != other.cameraName.trim()) return false
     val a = iconForCard()

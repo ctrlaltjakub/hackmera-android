@@ -49,7 +49,9 @@ import computer.jakub.hackmera.media.galleryMime
     }
     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Title("Allow sharing NSFW photos?")},
         text={Column(Modifier.verticalScroll(rememberScrollState())) {
-            Copy("Other apps may see these photos. Google Photos may back them up. This applies when you share a photo or import with gallery sharing on. Turning this off later won’t remove previous copies.")
+            Copy("Other apps may see these photos and back them up to the cloud.")
+            if(hub.galleryPublic) Copy("Camera roll sync will include existing marked JPEGs. Turning this off while syncing removes verified, unchanged copies from your phone gallery. Cloud backups may remain.")
+            else Copy("If you turn on camera roll sync, it will also include existing marked JPEGs.")
         }},confirmButton={Button(onClick={hub.allowNsfwGallery(true);confirm=false}) { Text("Allow sharing") }},
         dismissButton={TextButton(onClick={confirm=false}) {Text("Cancel")}})
 }
@@ -59,7 +61,9 @@ import computer.jakub.hackmera.media.galleryMime
     val photos=remember(items) { items.filter { it.type!=MediaType.VIDEO } }
     if(bulk && photos.isEmpty())return
     val known=photos.firstOrNull()?.let {hub.isNsfw(it,rotationKey)}
-    val editable=enabled && photos.isNotEmpty() && (photos.first().card==null || hub.canWriteCard)
+    val editable=enabled && photos.isNotEmpty() && photos.all {
+        it.card==null || it.card===hub.card && hub.canWriteCard && hub.pendingCheck==null
+    }
     var open by remember(photos.map { it.key }) { mutableStateOf(false) }
     var choose by remember { mutableStateOf<Boolean?>(null) }
     val target=hub.card?.takeIf { hub.canWriteCard && hub.pendingCheck==null && photos.all { it.card==null } }
@@ -115,6 +119,8 @@ import computer.jakub.hackmera.media.galleryMime
                 if(bulk) Action("Mark NSFW",Mark.Hidden) { choose=true }
                 QuietButton(onClick={choose=false},modifier=Modifier.fillMaxWidth()) {Text("Unmark NSFW")}
             } else {
+                if(target!=null) Copy("This also applies to matching photos on the connected camera.")
+                else if(photos.any { it.card!=null }) Copy("This applies to matching photos on the camera and in Hackmera on your phone.")
                 if(mark) {
                     Copy("Blur in Hackmera, including verified partners separated by a RAW move. Photos stay visible on the camera.")
                     if(hub.nsfwGallery) Copy("You allow NSFW photos in your phone gallery. Shared copies stay visible.")
@@ -122,7 +128,7 @@ import computer.jakub.hackmera.media.galleryMime
                         Copy("Remove unchanged copies Hackmera shared to the phone gallery. Other copies and cloud backups may remain.")
                     else Copy("Check previously saved copies and cloud backups separately.")
                 } else Copy("Thumbnails become visible. Gallery sharing will follow your settings.")
-                if(photos.first().card==null && target==null)
+                if(photos.all { it.card==null } && target==null)
                     Copy(if(mark) "When you reconnect, tap the NSFW icon and choose Sync privacy to camera."
                         else "To remove the mark from both copies, reconnect the camera and unmark the photo there.")
             }
@@ -151,6 +157,8 @@ internal fun openGalleryCopy(context:Context,uri:Uri,item:Item,note:(String)->Un
 
 @Composable internal fun OpenPhoneGallery(hub:Hub,item:Item,enabled:Boolean,saveFile:(Item,Boolean)->Unit) {
     val context=LocalContext.current
+    val syncing=hub.galleryPublic && Build.VERSION.SDK_INT>=29
+    if(syncing && item.type==MediaType.RAW) return
     if(!hub.canPublish(item)) {
         if(hub.isNsfw(item)==true) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -167,8 +175,12 @@ internal fun openGalleryCopy(context:Context,uri:Uri,item:Item,note:(String)->Un
     },modifier=Modifier.fillMaxWidth(),enabled=enabled) {
         Glyph(Mark.Photos)
         Spacer(Modifier.width(10.dp))
-        Text(if(modern)"Show in phone gallery" else "Save gallery copy",Modifier.weight(1f))
+        Text(when {
+            syncing -> "Open in phone gallery"
+            modern -> "Show in phone gallery"
+            else -> "Save gallery copy"
+        },Modifier.weight(1f))
         Glyph(Mark.Right,size=18)
     }
-    Text("Shares a copy. Google Photos may back it up.",fontSize=12.sp,lineHeight=16.sp)
+    if(!syncing) Text("Shares a copy. Gallery apps may back it up to the cloud.",fontSize=12.sp,lineHeight=16.sp)
 }

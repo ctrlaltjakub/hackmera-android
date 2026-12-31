@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import org.json.JSONArray
 import java.io.File
 
+private val rollLock=Any()
+
 class Hub(private val app: Application): AndroidViewModel(app) {
     internal val trace=ConnectionTrace(app)
     val live=LiveUsb(app,viewModelScope,trace::live,trace::probe)
@@ -143,16 +145,14 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     internal fun allowNsfwGallery(enabled:Boolean) {
         nsfwGallery=enabled
         prefs.edit().putBoolean("nsfwGallery",enabled).apply()
+        if(galleryPublic) runTask("Updating phone gallery",{
+            val marked=photos.scan(migrate=false).filter { it.rollEligible && isNsfw(it)==true }
+            if(enabled) syncRoll(marked,prior=true)
+            else synchronized(rollLock) { marked.sumOf { withdrawShared(app,it) } }
+        }) { if(it>0) rollFailure() }
     }
     internal var automaticImport by mutableStateOf(prefs.getBoolean("automaticImport",false))
         private set
-    internal var automaticSimulations by mutableStateOf(prefs.getBoolean("automaticSimulations",true))
-        private set
-    internal fun allowAutomaticSimulations(enabled:Boolean) {
-        automaticSimulations=enabled
-        prefs.edit().putBoolean("automaticSimulations",enabled).apply()
-        if(enabled) card?.let { importSimulations(it) }
-    }
     internal var automaticClock by mutableStateOf(prefs.getBoolean("automaticClock",false))
         private set
     private val connectionSync=ConnectionSync()
@@ -316,6 +316,14 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 photos.rescan { items ->
                     rotations.migrate(items)
                     showPhone(items)
+                    // Only migrate an already opted-in *whole* gallery.
+                    // Older future-import-only choices keep their narrow scope.
+                    if(galleryPublic && !earlierImportsPending &&
+                        !prefs.getBoolean("cameraRollMigrated",false)) {
+                        val failed=syncRoll(items)
+                        if(failed==0 && galleryPublic) prefs.edit().putBoolean("cameraRollMigrated",true).apply()
+                        else if(failed>0) rollFailure()
+                    }
                 }
             }
         }
@@ -347,7 +355,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     // exports. Reconnecting and automatic import never remove public copies.
     internal fun setNsfw(items:List<Item>,marked:Boolean,done:()->Unit={}) {
         if(items.isEmpty() || items.any { it.type==MediaType.VIDEO }) return
-        val source=items.first().card
+        val source=items.firstNotNullOfOrNull { it.card }
         val current=card?.takeIf { canWriteCard && pendingCheck==null }
         if(source!=null && source!==current) {
             problem="Reconnect the same writable card before changing photo privacy."
@@ -358,14 +366,19 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             val job=currentCoroutineContext()
             var remaining=0
             try {
+                val protected=if(!marked && galleryPublic) photos.privacy.load() else emptySet()
                 val count=photos.changePrivacy(items,current,marked,releases,{ hashes ->
                     if(withdraw) for(item in photos.scan(migrate=false)) {
                         job.ensureActive()
-                        if(item.digest in hashes) remaining+=withdrawShared(app,item)
+                        if(item.digest in hashes) synchronized(rollLock) { remaining+=withdrawShared(app,item) }
                     }
                 }) {
                     job.ensureActive()
                     if(current!=null) requireSameCard(current)
+                }
+                if(protected.isNotEmpty()) {
+                    val unmarked=photos.scan(migrate=false).filter { it.digest in protected && isNsfw(it)==false }
+                    if(syncRoll(unmarked,prior=true)>0) rollFailure()
                 }
                 count to remaining
             } finally {
@@ -421,11 +434,49 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         }
     }
 
+    // Serialize receipt changes with private deletion. A slow video copy must
+    // never block the UI, or resurrect an original after it moved to the bin.
+    private fun rollFailure() {
+        earlierImportsPending=true
+        prefs.edit().putBoolean("galleryIncludesExisting",wholeGallery).putBoolean("galleryBackfilled",false).apply()
+        note("Camera roll sync incomplete. Check your gallery and retry in Settings.")
+    }
+
+    private fun syncOne(item:Item):Uri?=synchronized(rollLock) {
+        if(!galleryPublic || !item.rollEligible || !canPublish(item) || item.local?.isFile!=true) return null
+        val owner=phone.firstOrNull {
+            it.digest==item.digest && it.rollEligible && it.local?.isFile==true && it.hasSharedReceipt()
+        } ?: item
+        syncRollItem(app,owner,rotation(owner.rotationKey)) { galleryPublic && canPublish(owner) }
+    }
+
+    private suspend fun syncRoll(items:List<Item>,report:Boolean=false,prior:Boolean=false):Int {
+        if(!galleryPublic || android.os.Build.VERSION.SDK_INT<29) return 0
+        val groups=items.filter { it.rollEligible && canPublish(it) }.groupBy { it.digest }.values
+        var failed=0
+        for((index,originals) in groups.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            if(!galleryPublic) break
+            try {
+                // A second card or a new file number can give one photo
+                // several private originals. Reuse its existing receipt.
+                val owner=originals.firstOrNull { it.hasSharedReceipt() }
+                if(!prior || wholeGallery || owner!=null) syncOne(owner ?: originals.first())
+            } catch(e:CancellationException) { throw e }
+            catch(_:Exception) { failed++ }
+            if(report) progress=(index+1).toFloat()/groups.size
+        }
+        return failed
+    }
+
     private fun shareImports():((Item)->Unit)? {
         if(!galleryPublic || android.os.Build.VERSION.SDK_INT<29) return null
+        val known=phone.filter { it.rollEligible }.groupBy { it.digest }.toMutableMap()
         return { item ->
-            if(galleryPublic && canPublish(item)) {
-                expose(app,item,rotation(item.rotationKey)) { galleryPublic && canPublish(item) }
+            if(item.rollEligible) {
+                val group=known.getOrPut(item.digest) { listOf(item) }
+                try { syncOne(group.firstOrNull { it.hasSharedReceipt() } ?: item) }
+                catch(e:Exception) { rollFailure();throw e }
             }
         }
     }
@@ -488,7 +539,9 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 originals.forEach { edit.remove(it.digest) }
                 check(edit.commit()) { "Couldn’t update your import preferences." }
             }
-        }) { note("Restored to Gallery → Phone.") }
+            val restored=items.mapTo(hashSetOf()) { it.item.digest }
+            if(syncRoll(photos.scan(migrate=false).filter { it.digest in restored },prior=true)>0) rollFailure()
+        }) { note("Restored to Gallery.") }
     }
     internal fun purge(items:List<DeletedOriginal>) {
         importTask("Removing permanently",{ photos.purgeDeleted(items) }) { note("Removed permanently from Hackmera.") }
@@ -496,10 +549,15 @@ class Hub(private val app: Application): AndroidViewModel(app) {
 
     internal var starred by mutableStateOf(prefs.getStringSet("stars",emptySet()).orEmpty().toSet())
         private set
-    internal fun star(item:Item,key:String?) {
+    internal fun star(item:Item,key:String?,partnerKey:String?=null) {
         fun toggle(hash:String) {
-            starred=if(hash in starred) starred-hash else starred+hash
-            prefs.edit().putStringSet("stars",starred).apply()
+            val pair=listOfNotNull(hash,partnerKey?.removePrefix("original:"))
+                .filter { it.matches(Regex("[0-9a-f]{64}")) }.toSet()
+            val linked=if(pair.size==1) pair+listOfNotNull(prefs.getString("starPair:$hash",null)) else pair
+            starred=if(linked.any { it in starred }) starred-linked else starred+linked
+            val change=prefs.edit().putStringSet("stars",starred)
+            if(pair.size==2) for(member in pair) change.putString("starPair:$member",(pair-member).single())
+            change.apply()
         }
         val hash=item.digest.ifEmpty { key?.removePrefix("original:").orEmpty() }
         if(hash.matches(Regex("[0-9a-f]{64}"))) toggle(hash)
@@ -507,6 +565,50 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             check(item.card!=null && item.card===card) { "Reconnect the camera to add a favourite." }
             item.open().use { transfer(it,null,item.file.size) }
         },::toggle)
+    }
+
+    internal suspend fun checkCopies(items:List<Item>,found:(Item,String,Item?)->Unit) {
+        val expected=items.firstOrNull()?.card ?: return
+        val local=phone
+        if(items.any { it.card!==expected }) return
+        withContext(Dispatchers.Main.immediate) {
+            val links=rotations.Transfers()
+            try {
+                imports.copies(items,local,{ expected===card && phone===local }) { item,hash,copy ->
+                    if(copy!=null) links.verified(item,copy)
+                    found(item,hash,copy)
+                }
+            } finally { links.flush() }
+        }
+    }
+
+    internal suspend fun checkCameraCopies(card:Card,items:List<Item>,found:(Item,String,Boolean)->Unit) {
+        val local=phone
+        val current=this.card
+        if(items.any { it.card!=null }) return
+        withContext(Dispatchers.Main.immediate) {
+            val links=rotations.Transfers()
+            try {
+                imports.onCamera(items,galleryItems(card),local,{ this@Hub.card===current && phone===local },
+                    links::verified,found)
+            } finally { links.flush() }
+        }
+    }
+
+    internal suspend fun checkGallery(camera:Card,items:List<Item>,phone:List<Item>,
+                                      found:(Item,String,Item?,Boolean)->Unit) {
+        val current=this.card
+        val local=this.phone
+        withContext(Dispatchers.Main.immediate) {
+            val links=rotations.Transfers()
+            try {
+                imports.gallery(items,phone,starred.isNotEmpty(),{ this@Hub.card===current && this@Hub.phone===local }) {
+                    item,hash,copy,saved ->
+                    if(copy!=null && current===camera) links.verified(item,copy)
+                    found(item,hash,copy,saved)
+                }
+            } finally { links.flush() }
+        }
     }
 
     internal suspend fun checkImports(items:List<Item>,found:(Item,String,Boolean)->Unit) {
@@ -549,7 +651,10 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         runTask("Sending to phone gallery", {
             items.map { item ->
                 currentCoroutineContext().ensureActive()
-                expose(app,item,rotation(item.rotationKey)) { canPublish(item) }
+                synchronized(rollLock) {
+                    if(galleryPublic && item.rollEligible) checkNotNull(syncOne(item))
+                    else expose(app,item,rotation(item.rotationKey)) { canPublish(item) }
+                }
             }
         }) { uris ->
             if(uris.size==1) open(uris.single())
@@ -560,7 +665,8 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         importTask("Checking backup", {
             val job=currentCoroutineContext()
             val advance: (Float)->Unit = { job.ensureActive();progress=it }
-            when {
+            val previous=phone.mapTo(hashSetOf()) { it.digest }
+            val restored=when {
                 file!=null -> RestoreMedia.zipReport(file,photos,advance)
                 web!=null -> RestoreMedia.webReport(AndroidDrive(resolver,web,false),photos,advance)
                 document!=null -> {
@@ -586,9 +692,11 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 }
                 else -> error("Choose a backup first.")
             }
+            if(galleryPublic && syncRoll(photos.scan(migrate=false).filter { it.digest !in previous })>0) rollFailure()
+            restored
         }) { report ->
-            if(report.emptyCount>0) problem="${report.summary} The backup is unchanged. See Gallery → Phone."
-            else note("${report.summary} Open Gallery → Phone to view them or copy them to your camera.")
+            if(report.emptyCount>0) problem="${report.summary} The backup is unchanged. See Gallery."
+            else note("${report.summary} Open Gallery to view them or copy them to your camera.")
         }
     }
 
@@ -600,7 +708,8 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         cardWriteWarning?.let { problem=it; return }
         runTask("Copying to camera",{
             val job=currentCoroutineContext()
-            val targets=returnDestinations(current,items) { job.ensureActive();requireSameCard(current) }
+            val guard:()->Unit={ job.ensureActive();requireSameCard(current) }
+            val targets=returnDestinations(current,pairedDestinations(current,items,guard),guard)
             val copied=try {
                 photos.returnTo(current,targets,releases) {
                     job.ensureActive()
@@ -655,6 +764,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         require(frames.size in 1..STUDIO_LIMIT)
         studioSources=frames.toList()
         selectFrame(frames.first())
+        frames.first().capture?.matchingSimulation(library)?.let { active=it.id }
     }
     internal fun selectFrame(selected:Frame) {
         if(selected in studioSources) frame=selected
@@ -681,14 +791,16 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             val results=copies.mapIndexed { i,(raw,angle) ->
                 job.ensureActive()
                 val marked=checkNotNull(framePrivacy(raw)) { "Check this photo’s privacy before developing it." }
+                check(copies.size==1 || !marked) { "Open private photos individually." }
                 val bytes=StudioExport(StudioFormat.JPEG,simulation,raw,angle).encode()
                 val copy=photos.develop(bytes,raw.width,simulation,raw.rotationKey,marked) { job.ensureActive() }
                 progress=(i+1f)/copies.size
-                copy.digest
+                copy
             }
-            results.distinct().size
+            if(syncRoll(results)>0) rollFailure()
+            results.distinctBy { it.digest }.size
         }) { count ->
-            note(if(count==1) "JPEG saved in Gallery → Phone." else "$count JPEGs saved in Gallery → Phone.")
+            note(if(count==1) "JPEG saved in Gallery." else "$count JPEGs saved in Gallery.")
         }
     }
 
@@ -701,22 +813,31 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     }
 
     fun rotation(key:String)=rotations.get(key)
-    fun rotate(key:String,partner:String?=null)=rotations.rotate(key,partner)
+    fun rotate(key:String,partner:String?=null) {
+        val changed=rotations.rotate(key,partner)
+        if(!galleryPublic) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val affected=phone.filter { it.type==MediaType.PHOTO && rotations.affected(it.rotationKey,changed) }
+            if(syncRoll(affected,prior=true)>0) rollFailure()
+        }
+    }
 
 
     // Preparing a deletion reads the selected originals. The confirmation can
     // expire on a rescan or disconnect and can never move to another card.
-    internal fun reviewDeletion(items:List<Item>, ready:(MediaDeletion)->Unit) = reviewRemoval(items,false,ready)
-    internal fun reviewRawDeletion(items:List<Item>,ready:(MediaDeletion)->Unit) = reviewRemoval(items,true,ready)
-    private fun reviewRemoval(items:List<Item>,rawOnly:Boolean,ready:(MediaDeletion)->Unit) {
-        val current=items.firstOrNull()?.card
-        if(items.isEmpty() || items.any { it.card!==current }) return
+    internal fun reviewDeletion(items:List<Item>, ready:(DeletionChoices)->Unit) = reviewRemoval(items,false,ready)
+    internal fun reviewRawDeletion(items:List<Item>,ready:(DeletionChoices)->Unit) = reviewRemoval(items,true,ready)
+    private fun reviewRemoval(items:List<Item>,rawOnly:Boolean,ready:(DeletionChoices)->Unit) {
+        val current=items.firstNotNullOfOrNull { it.card }
+        if(items.isEmpty() || items.any { it.card!=null && it.card!==current }) return
         runTask("Checking selected files",{
             val job=currentCoroutineContext()
-            photos.planDeletion(current,items,releases,::galleryItems,rawOnly=rawOnly) {
+            val attached=current ?: card?.takeIf { canWriteCard && pendingCheck==null }
+            val guard:()->Unit={
                 job.ensureActive()
-                if(current!=null) requireSameCard(current)
+                if(attached!=null) requireSameCard(attached)
             }
+            photos.planGalleryRemoval(items,attached,releases,::galleryItems,rawOnly,guard)
         },ready)
     }
 
@@ -726,27 +847,44 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         }
     }
 
-    internal fun deleteMedia(plan:MediaDeletion,done:()->Unit) {
-        val current=plan.card
-        fun finish(result:DeletionResult) {
-            done()
-            if(result.failure!=null) problem=result.summary else note(result.summary)
-        }
-        if(current==null) {
-            importTask("Deleting from this phone",{
-                val job=currentCoroutineContext()
-                plan.execute(beforePrivateDelete={ autoImports.rememberDeletion(it) }) { job.ensureActive() }
-            },::finish)
-        } else {
-            runTask("Deleting from the camera",{
-                val job=currentCoroutineContext()
-                requireSameCard(current)
-                try {
-                    plan.execute { job.ensureActive();requireSameCard(current) }
-                } finally {
-                    refreshAfterDeletion(current)
+    internal fun deleteMedia(phone:MediaDeletion?,camera:MediaDeletion?,done:()->Unit) {
+        if(phone==null && camera==null) return
+        require(phone?.card==null && (camera==null || camera.card!=null))
+        val current=camera?.card
+        runTask("Removing selected originals",{
+            val job=currentCoroutineContext()
+            val guard:()->Unit={
+                job.ensureActive()
+                if(current!=null) requireSameCard(current)
+            }
+            guard()
+            if(phone!=null && camera!=null) camera.recheck(guard)
+            val results=mutableListOf<DeletionResult>()
+            if(phone!=null) results+=photos.importing(::showPhone) {
+                synchronized(rollLock) {
+                    val result=phone.execute(beforePrivateDelete={ autoImports.rememberDeletion(it) },checkActive=guard)
+                    val remaining=if(!galleryPublic) 0 else result.trashed.sumOf { entry ->
+                        if(!entry.item.rollEligible || !entry.item.hasSharedReceipt()) return@sumOf 0
+                        val surviving=this@Hub.phone.firstOrNull {
+                            it.digest==entry.item.digest && it.rollEligible && it.local?.isFile==true
+                        }
+                        // A second private import can still need the same copy.
+                        if(surviving!=null && runCatching { syncOne(surviving) }.getOrNull()==null) 1
+                        else withdrawShared(app,entry.item,retainReceipts=true)
+                    }
+                    if(remaining>0) note("Some gallery copies changed or couldn’t be removed. Check your camera roll.")
+                    result
                 }
-            },::finish)
+            }
+            if(camera!=null && current!=null && results.none { it.failure!=null }) {
+                try { results+=camera.execute(checkActive=guard) }
+                finally { refreshAfterDeletion(current) }
+            }
+            results
+        }) { results ->
+            done()
+            val summary=results.joinToString(" ") { it.summary }
+            if(results.any { it.failure!=null }) problem=summary else note(summary)
         }
     }
 
@@ -791,9 +929,29 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     }
     private fun asset(name:String) = app.assets.open(name).bufferedReader().use { it.readText() }
     fun note(s: String) { messages.trySend(s) }
-    fun setVisibility(show: Boolean) {
+    // Older versions only offered future imports. Do not silently widen
+    // that permission to private photos on a person's first launch.
+    @Volatile private var wholeGallery=prefs.getBoolean("galleryIncludesExisting",prefs.getBoolean("galleryBackfilled",false))
+    internal var earlierImportsPending by mutableStateOf(galleryPublic && !prefs.getBoolean("galleryBackfilled",false))
+        private set
+    fun setVisibility(show:Boolean) {
+        if(busy!=null || android.os.Build.VERSION.SDK_INT<29) return
+        wholeGallery=show
         galleryPublic=show
-        prefs.edit().putBoolean("public",show).apply()
+        earlierImportsPending=show
+        prefs.edit().putBoolean("public",show).putBoolean("galleryIncludesExisting",show)
+            .putBoolean("galleryBackfilled",false).apply()
+        if(!show) return
+        runTask("Updating phone gallery",{
+            photos.privacy.load()
+            syncRoll(photos.scan(migrate=false),report=true)
+        }) { failed ->
+            if(failed==0) {
+                earlierImportsPending=false
+                prefs.edit().putBoolean("galleryBackfilled",true).putBoolean("cameraRollMigrated",true).apply()
+            } else problem="Couldn’t sync $failed "+(if(failed==1)"file." else "files.")+
+                " Check your camera roll and retry in Settings. Your originals are safe."
+        }
     }
     fun updateSettings(value: Preferences) { settings=value }
     fun savePalette(value: Palette?, index: Int = -1) {
@@ -807,48 +965,78 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         library=list
         editor.putString("recipes",JSONArray(list.map { it.json() }).toString()).apply()
     }
-    internal fun importSimulations(expected:Card,manual:Boolean=false) {
-        if(card!==expected || !expected.installed || !(manual || automaticSimulations)) return
-        val incoming=expected.config?.films?.takeIf { it.isNotEmpty() } ?: return
-        val seen=prefs.getStringSet("cameraReceipts",emptySet()).orEmpty()
-        val plan=IncomingSimulations(incoming,library,seen,manual)
-        if (plan.receipts==seen && plan.additions.isEmpty()) return
-        val editor=prefs.edit().putStringSet("cameraReceipts",plan.receipts)
-        if(plan.additions.isEmpty()) { editor.apply(); return }
-        persist(library+plan.additions,editor)
-        if(active==null) active=library.first().id
-        val count=plan.additions.size
-        note(if(count==1) "Saved ${plan.additions.first().name} on this phone."
-             else "Saved $count film simulations on this phone.")
+    private var slots by mutableStateOf(FilmSlots())
+    internal val filmSelection get()=slots.libraryOrder(library)
+    internal fun filmSelected(item:Simulation)=card?.installed==true && item.id in slots.selected
+    internal fun filmOnCamera(item:Simulation)=card?.installed==true && item.id in slots.owners
+    internal val canChooseFilms get()=card?.let {
+        it.installed && busy==null && pendingCheck==null && cardWriteWarning==null &&
+            (canWriteCard || !it.drive.canWrite && ManualSettings.eligible(it) && manualSettingsAllowed(it))
+    }==true
+    internal val filmsChanged get()=card?.config?.let { slots.changed(it.films,library) }==true
+    internal fun cameraFilms()=slots.payload(checkNotNull(card?.config).films,library)
+    internal fun toggleFilm(item:Simulation,enabled:Boolean) {
+        if(canChooseFilms && item in library) saveSlots(slots.toggle(item.id,enabled))
     }
-    internal var changedLooks by mutableStateOf(prefs.getStringSet("changedLooks",emptySet()).orEmpty().toSet())
-        private set
-    private fun lookChanges(ids:Set<String>) {
-        if(changedLooks==ids) return
-        changedLooks=ids
-        prefs.edit().putStringSet("changedLooks",ids).apply()
+    internal fun moveFilm(item:Simulation,delta:Int) {
+        if(canChooseFilms && item in library) saveSlots(slots.move(item.id,delta))
     }
-    internal fun keepLocal(ids:Set<String>)=lookChanges(changedLooks-ids)
-    fun save(sim: Simulation, duplicate: Boolean=false) {
-        val savedSim=if(duplicate) sim.copy(id=java.util.UUID.randomUUID().toString()) else sim
-        val at=library.indexOfFirst { it.id==savedSim.id }
-        val match=card?.config?.films?.cameraCopy(savedSim)
-        val editor=prefs.edit()
-        // A single "Save camera copy" counts as an import too. Remember only
-        // this version, so deleting it later survives enabling auto-import.
-        if(match!=null) {
-            val seen=prefs.getStringSet("cameraReceipts",emptySet()).orEmpty()
-            val receipt=match.receipt()
-            if(receipt !in seen) editor.putStringSet("cameraReceipts",seen+receipt)
+
+    // Only resume a draft on the exact marked card and the same camera
+    // versions in the same order. An unmarked drive can only resume in-place.
+    private val filmPrefs=app.getSharedPreferences("film-slots",Context.MODE_PRIVATE)
+    private var slotKey:String?=null
+    private fun slotKey(c:Card):String? {
+        val link=c.link?.takeIf { it.isNotBlank() } ?: return null
+        if(c.drive.id.isBlank()) return null
+        return (listOf(c.drive.id,link,c.software.toString())+
+            c.config!!.films.map { it.receipt() }).joinToString("\u0000").toByteArray().sha256()
+    }
+    private fun saveSlots(value:FilmSlots) {
+        slots=value
+        val key=slotKey ?: return
+        filmPrefs.edit().putString(key,value.owners.joinToString(",")+"|"+value.selected.joinToString(",")).apply()
+    }
+    private fun readSlots(key:String):FilmSlots? {
+        val record=filmPrefs.getString(key,null)?.split('|') ?: return null
+        if(record.size!=2) return null
+        val parts=record.map { it.split(',').filter(String::isNotEmpty) }
+        if(parts.any { it.size>16 || it.size!=it.distinct().size }) return null
+        return FilmSlots(parts[0],parts[1])
+    }
+    private fun bindFilms(previous:Card?,next:Card,synced:Boolean) {
+        if(!next.installed) { slotKey=null;slots=FilmSlots();return }
+        val camera=checkNotNull(next.config).films
+        val same=previous!=null && previous.installed && previous.drive===next.drive &&
+            previous.settingsFingerprint()==next.settingsFingerprint()
+        slotKey=slotKey(next)
+        val remembered=when {
+            synced -> FilmSlots(slots.selected)
+            same -> slots
+            else -> slotKey?.let(::readSlots)
         }
-        persist(if(at>=0) library.toMutableList().apply { set(at,savedSim) } else library+savedSim,editor)
-        active=savedSim.id
-        lookChanges(if(match!=null) changedLooks-savedSim.id else changedLooks+savedSim.id)
+        if(remembered!=null && remembered.owners.size==camera.size &&
+            remembered.selected.all { id -> library.any { it.id==id } }) {
+            saveSlots(remembered)
+            return
+        }
+        val (bound,added)=FilmSlots.import(camera,library)
+        if(added.isNotEmpty()) {
+            persist(library+added)
+            if(active==null) active=library.first().id
+        }
+        saveSlots(bound)
     }
-    fun remove(sim: Simulation) {
+    fun save(sim:Simulation,duplicate:Boolean=false) {
+        val saved=if(duplicate) sim.copy(id=java.util.UUID.randomUUID().toString()) else sim
+        val at=library.indexOfFirst { it.id==saved.id }
+        persist(if(at>=0) library.toMutableList().apply { set(at,saved) } else library+saved)
+        active=saved.id
+    }
+    fun remove(sim:Simulation) {
+        if(card?.installed==true && filmSelected(sim)) saveSlots(slots.toggle(sim.id,false))
         persist(library.filterNot { it.id==sim.id })
-        lookChanges(changedLooks-sim.id)
-        if (sim.id==active) active=library.firstOrNull()?.id
+        if(sim.id==active) active=library.firstOrNull()?.id
     }
     fun restoreExample() { if (library.none { it.id=="tryx400" }) save(Simulation.example()) }
 
@@ -1119,8 +1307,8 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     }
     private fun load(result:Card,submitted:Preferences?=null) {
         val merged=settingsDrafts.load(card,settings,result,submitted)
+        bindFilms(card,result,submitted!=null)
         card=result
-        importSimulations(result)
         galleryRevision++
         ejected=false
         trace.linked(result.writable,result.installed,result.freeBytes!=null,result.photos,result.raw,result.videos)
@@ -1141,10 +1329,11 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         // A manual disconnect must not leave a delayed RAW removal queued.
         if(manual) connectionSync.skipMove()
         if(automaticMoveJob!=null && task===automaticMoveJob && task?.isCompleted==false)
-            problem="RAW move interrupted. Check Gallery → Phone for saved copies. Only verified copies can be removed from the camera."
+            problem="RAW move interrupted. Check Gallery for saved copies. Only verified copies can be removed from the camera."
         else if(busy!=null && busy!="Reading camera" && (automaticImportJob==null || task!==automaticImportJob))
             problem="Connection interrupted. Reconnect and verify before using the camera."
         settingsDrafts.disconnect(card,settings,forget)
+        if(forget) filmPrefs.edit().clear().apply()
         if(forget) settingsArchive.forget()
         syncReview=null
         if(forget) {
@@ -1184,31 +1373,25 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         }
     }
 
-    fun sync(choices:List<Simulation>,expected:Card,reviewed:Preferences,includeSettings:Boolean=true) {
+    internal val syncingChanges get()=busy=="Syncing… Don’t unplug the camera."
+    internal fun syncChanges() {
         val current=card ?: return
-        cardWriteWarning?.let { problem=it; return }
-        if(current!==expected || settings!=reviewed || !current.installed || choices.size>16 || !current.writable) {
-            problem="The camera or your settings changed. Open the review again."
-            return
-        }
-        val selection=choices.toList()
-        val submitted=if(includeSettings) reviewed else checkNotNull(current.config).settings
-        runTask("Verifying settings",{
+        if(!canChooseFilms || !canWriteCard) return
+        val selection=cameraFilms()
+        val submitted=settings
+        if(!filmsChanged && submitted==current.config?.settings) return
+        runTask("Syncing… Don’t unplug the camera.",{
             val verified=SettingsSync(releases).save(current,selection,submitted)
             val recorded=runCatching { receipts.verified(current,verified) }.isSuccess
             val linked=runCatching { gallerySources.firstLink(current,verified) }.isSuccess
             Triple(verified,recorded,linked)
         }) { (verified,recorded,linked) ->
             load(verified,submitted=submitted)
-            val sent=library.filter { f -> selection.cameraCopy(f)!=null }.map { it.id }
-            lookChanges(changedLooks-sent.toSet())
             if(!recorded) problem="The copy was verified, but this phone couldn’t save a record of the sync. Check Settings after restarting the camera."
             else if(!linked) problem="Settings verified. This phone couldn’t keep the gallery link. Check rotations and existing imports before copying again."
-            else note(if(!includeSettings)
-                "Film simulations verified. Your settings edits are still on this phone."
-                else if(settings!=verified.config?.settings)
-                "Copy verified. Later edits are still on this phone. Review and sync them before disconnecting."
-                else "Copy verified. Restart the camera, then reconnect to check that it loaded your changes.")
+            else note(if(settings!=verified.config?.settings || filmsChanged)
+                "Synced. Your latest changes are still on this phone."
+                else "Synced. Restart the camera to use your changes.")
         }
     }
     // Android may make the card readable well before the USB permission

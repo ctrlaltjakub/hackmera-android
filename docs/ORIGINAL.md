@@ -56,11 +56,9 @@ The [simulated update](https://github.com/ctrlaltjakub/hackmera-firmware/blob/ma
 
 ### Startup sound
 
-Leave **Allow muting the startup sound** off to keep Kodak’s original timing. The camera plays its chime before reading the card, so Settings shows it as locked on.
+New installations keep Kodak’s original startup sound. It plays before the camera reads the card. The app can change shutdown, shutter, button and system sounds.
 
-Switch this option on during first installation to make the chime adjustable later under **Settings → Camera sounds**. It starts enabled and plays after Hackmera loads. With a missing or unusable Hackmera card the camera starts silently. The artwork and original sound recording stay unchanged. A card update cannot change the timing on an existing installation. Avoid reinstalling just to change this choice.
-
-The optional program differs from the normal one by four bytes in the first erase block. Both installers rewrite that block, even with the default choice. Changing the option clears the two confirmations. The app verifies the exact program, configuration and filename for the selected timing before activation and during recovery. A delayed-sound installation needs this app version or later to finish an interrupted transfer.
+Earlier installers could delay the chime until the card module loaded. Those cameras keep their existing timing. The app can still recognize those installations during recovery. Updating the Android app or the card module leaves that timing unchanged.
 
 ### If copying or startup is interrupted
 

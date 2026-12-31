@@ -16,10 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewmodel.compose.viewModel
-import java.lang.ref.WeakReference
-import java.util.UUID
 import computer.jakub.hackmera.Hub
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.film.*
@@ -65,18 +61,25 @@ private val flashNames = listOf("Auto","On","Off")
                 else "Copy new originals here. Keep them on the camera.",
                 hub.automaticImport) { hub.allowAutomaticImport(it) }
             MoveRawSetting(hub)
-            Choice("Auto-import film simulations",
-                "Save new camera versions on this phone. Only send simulations you choose.",
-                hub.automaticSimulations) { hub.allowAutomaticSimulations(it) }
             Choice("Auto-sync date and time","Use this phone’s local time on supported cameras.",
                 hub.automaticClock) { hub.allowAutomaticClock(it) }
         }
         Panel {
             Title("Phone gallery")
-            if(android.os.Build.VERSION.SDK_INT<29) Copy("Imports stay private. In Gallery → Phone, open a JPEG, RAW file or video and choose Save gallery copy to make it available to Google Photos.")
-            else Choice("Show imports in Google Photos",
-                "Share new imports with your phone gallery. Google Photos may back them up.",
-                hub.galleryPublic) { hub.setVisibility(it) }
+            if(android.os.Build.VERSION.SDK_INT<29) Copy("Imports stay private. In Gallery, open a JPEG, RAW file or video and choose Save gallery copy to show it in your phone gallery.")
+            else {
+                Choice("Sync to camera roll",
+                    when {
+                        hub.busy=="Updating phone gallery" -> "Syncing photos and videos…"
+                        hub.earlierImportsPending -> "Some photos and videos still need to sync."
+                        hub.galleryPublic -> "Includes developed photos, rotations and deletions. RAWs stay in Hackmera."
+                        else -> "Add existing and new photos and videos, including developed JPEGs. RAWs stay in Hackmera."
+                    },hub.galleryPublic,hub.busy==null) { hub.setVisibility(it) }
+                if(hub.earlierImportsPending && hub.busy!="Updating phone gallery")
+                    QuietButton(onClick={hub.setVisibility(true)},enabled=hub.busy==null) { Text("Sync existing photos and videos") }
+                Copy(if(hub.galleryPublic) "Turning sync off leaves existing copies in your camera roll."
+                    else "Rotations and deletions in Hackmera will also apply to synced copies. Your gallery may back them up online.")
+            }
             GalleryPrivacySettings(hub)
         }
         archive.pending?.let { receipt ->
@@ -139,13 +142,12 @@ private val flashNames = listOf("Auto","On","Off")
             val review=hub.syncReview
             if(review!=null) SyncWarning(review,p==cfg.settings && hub.canWriteCard,ready) {
                 hub.reviewSync(installed,it)
-            } else Copy(when {
+            } else if(p==cfg.settings) Copy(when {
                 installed.applied==false -> "The camera hasn’t confirmed these settings. Restart it and reconnect to check."
                 cfg.hasSavedState -> "Saved on the camera."
                 else -> "Saved on the card."
             })
             PendingSettings(installed,cfg.settings,p,ready,hub::updateSettings)
-            SyncButton(hub,export)
             QuietButton(onClick=hub::refresh,enabled=ready) { Text("Refresh camera",color=Paper) }
         }
     }
@@ -173,10 +175,9 @@ private val flashNames = listOf("Auto","On","Off")
     OriginalFilters(p,installed.config?.active,hub::updateSettings)
     Panel {
         Title("Camera sounds")
-        soundNames.forEachIndexed { index,name ->
-            val fixed=index==0 && !p.delayedStartup
-            Choice(name,if(fixed) "Plays before the camera reads the card. Only installations with delayed startup can mute this sound." else null,
-                fixed || p.sounds and (1 shl index) != 0,!fixed) {
+        Copy("The startup sound can’t be changed.")
+        for(index in 1 until soundNames.size) {
+            Choice(soundNames[index],null,p.sounds and (1 shl index) != 0,true) {
                 hub.updateSettings(p.copy(sounds=p.sounds xor (1 shl index)))
             }
         }
@@ -185,12 +186,18 @@ private val flashNames = listOf("Auto","On","Off")
 }
 
 @Composable private fun SyncButton(hub:CameraUi,export:((Card,List<Simulation>,Preferences)->Unit)?) {
-    if(hub.device!=null) SyncButton(hub.device,export)
+    if(hub.device!=null) {
+        val c=hub.device.card ?: return
+        if(!c.drive.canWrite && export!=null && ManualSettings.eligible(c))
+            Action("Export settings ZIP",Mark.Save,hub.device.manualSettingsAllowed(c),Gold) {
+                export(c,hub.device.cameraFilms(),hub.device.settings)
+            }
+    }
     else {
         val demo=checkNotNull(hub.sample)
         val cfg=demo.card?.config ?: return
-        SyncPanel(demo.scene.name,cfg,demo.library,demo.draft,hub.canWriteCard && hub.busy==null,
-            demo.warning,demo.syncReview?.issue?.message,{_,_->},sync=demo::sync)
+        if(demo.draft!=cfg.settings) Action("Sync to camera",Mark.Refresh,
+            hub.canWriteCard && hub.busy==null,Gold) { demo.sync(cfg.films) }
     }
 }
 
@@ -298,7 +305,7 @@ private fun hiddenFilter(p:Preferences,active:Int?)=active?.takeIf {
 @Composable internal fun SyncWarning(review:SyncReview,canLoad:Boolean,ready:Boolean,respond:(Boolean)->Unit) {
     Copy(review.issue.message+" Review your settings and film simulations before syncing again.")
     if(review.draft!=null && canLoad) {
-        Copy("You can load the last preferences as a draft. Choose film simulations separately in Review & sync.")
+        Copy("You can load the last preferences as a draft. Choose which films to include in Films.")
         TextButton(onClick={respond(true)},enabled=ready) { Text("Load preferences for review",color=Gold) }
     }
     TextButton(onClick={respond(false)},enabled=ready) { Text("Dismiss sync warning",color=Paper) }
@@ -310,7 +317,7 @@ private fun hiddenFilter(p:Preferences,active:Int?)=active?.takeIf {
     val count=diff(saved,current).size
     if(count==0) return
     var discard by remember(card,saved,current) { mutableStateOf(false) }
-    Copy((if(count==1) "One unsynced setting." else "$count unsynced settings.")+" Review and sync before disconnecting.")
+    Copy((if(count==1) "One unsynced setting." else "$count unsynced settings.")+" Sync before disconnecting.")
     TextButton(onClick={discard=true},enabled=ready) { Text("Discard settings edits",color=Gold) }
     if(discard) AlertDialog(
         onDismissRequest={discard=false},
@@ -347,160 +354,36 @@ private fun diff(a:Preferences,b:Preferences): List<String> = buildList {
     originals.forEachIndexed { i,name -> check("$name filter",a.filters and (1 shl i)!=0,b.filters and (1 shl i)!=0) }
 }
 
-internal class SyncReviewSession:ViewModel() {
-    private var card=WeakReference<Card>(null)
-    private var library=WeakReference<List<Simulation>>(null)
-    private var revision=-1L
-    private var token=""
-    fun current(source:Card,items:List<Simulation>,scan:Long):String {
-        if(source!==card.get() || items!==library.get() || revision!=scan) {
-            token=UUID.randomUUID().toString()
-            card=WeakReference(source)
-            library=WeakReference(items)
-            revision=scan
-        }
-        return token
-    }
-}
-
-@Composable internal fun SyncButton(hub:Hub,export:((Card,List<Simulation>,Preferences)->Unit)?=null,
-    rows:@Composable (Boolean,(Int)->Unit)->Unit={_,_->}) {
-    val c = hub.card ?: return
-    val cfg = c.config ?: return
-    // Keep an open draft through rotation on this attachment. A different
-    // process, reconnected camera or changed library requires a new review.
-    val session=viewModel<SyncReviewSession>().current(c,hub.library,hub.galleryRevision)
-    val reviewed=hub.settings
-    val manual=!c.drive.canWrite && export!=null && ManualSettings.eligible(c)
-    val enabled=if(manual) hub.manualSettingsAllowed(c) else c.installed && hub.canWriteCard && hub.busy==null
-    SyncPanel(session,cfg,hub.library,reviewed,enabled,
-        hub.cardWriteWarning,hub.syncReview?.issue?.message,rows,exportOnly=manual,
-        simulationsOnly=if(manual) null else ({ hub.sync(it,c,reviewed,includeSettings=false) })) {
-        if(manual) checkNotNull(export)(c,it,reviewed) else hub.sync(it,c,reviewed)
-    }
-}
-
-/** A camera row can propose removing just that copy. All writes still go
- * through the same review, with existing settings edits shown alongside. */
-@Composable internal fun SyncPanel(session:String,cfg:CardFormat,phone:List<Simulation>,reviewed:Preferences,
-    enabled:Boolean,warning:String?,issue:String?,library:@Composable (Boolean,(Int)->Unit)->Unit,
-    keepOnPhone:(()->Unit)?=null,
-    prompt:(@Composable (Boolean,()->Unit)->Unit)?=null,
-    exportOnly:Boolean=false, simulationsOnly:((List<Simulation>)->Unit)?=null,
-    sync:(List<Simulation>)->Unit) {
-    var reviewing by rememberSaveable { mutableStateOf<String?>(null) }
-    var omission by rememberSaveable { mutableStateOf<Int?>(null) }
-    library(enabled) { id ->
-        if(enabled && cfg.films.count { it.cardId==id }==1) {
-            omission=id
-            reviewing=session
-        }
-    }
-    if(prompt==null) {
-        if(exportOnly) Copy("Android can only read this drive. Save a ZIP to copy your settings and chosen simulations with a computer.")
-        Action(if(exportOnly)"Review & export" else "Review & sync",if(exportOnly) Mark.Save else Mark.Refresh,enabled,Gold) { omission=null;reviewing=session }
-        warning?.let { Copy(it) }
-    } else prompt(enabled) { omission=null;reviewing=session }
-    if(reviewing!=session) return
-    val plan=remember(cfg.films,phone) { SimulationSync(cfg.films,phone) }
-    var order by rememberSaveable(plan) { mutableStateOf(plan.initial.filterNot { it==omission }) }
-    var replacements by rememberSaveable(plan) { mutableStateOf<List<Int>>(arrayListOf()) }
-    val list = plan.proposed(order,replacements.toSet())
-    val blankLabel = list.any { it.cameraName.isBlank() }
-    val changes = diff(cfg.settings,reviewed)
-    var includeSettings by rememberSaveable(omission,reviewed) { mutableStateOf(omission==null) }
-    val canSeparate=simulationsOnly!=null && list!=cfg.films && changes.isNotEmpty()
-    val sendSettings=!canSeparate || includeSettings
-    val changed = list != cfg.films || changes.isNotEmpty()
-    val rows = plan.selections.sortedBy { order.indexOf(it.id).takeIf { i -> i>=0 } ?: Int.MAX_VALUE }
-    AlertDialog(onDismissRequest={reviewing=null},title={Title(if(exportOnly)"Export camera settings" else "Sync to this camera")},
-        text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            issue?.let { Copy(it+" Check the selections below.") }
-            cfg.films.singleOrNull { it.cardId==omission && it.cardId !in order }?.let {
-                Copy("Remove ${it.name} from this camera. Photos and phone copies stay unchanged.")
-            }
-            if(canSeparate) Choice("Include settings edits","Leave off to keep your edits on this phone.",includeSettings) { includeSettings=it }
-            if(sendSettings && changes.isNotEmpty()) { SmallLabel("Changed settings"); changes.forEach { Copy(it) } }
-            hiddenFilter(if(sendSettings)reviewed else cfg.settings,cfg.active)?.let { Copy(it) }
-            SmallLabel("Film simulations · ${list.size} / 16",if(list.size>16) MaterialTheme.colorScheme.error else LocalContentColor.current)
-            if(rows.isEmpty()) Copy("No simulations selected.")
-            else if(rows.any { it.original==null && it.id !in order })
-                Copy("Switch on the phone simulations you want to add to this camera.")
-            if(keepOnPhone!=null && changes.isEmpty()) {
-                TextButton(onClick={ reviewing=null;keepOnPhone() }) { Text("Keep edits on this phone") }
-            }
-            if(plan.ambiguous) Copy("Two phone copies share an ID. Duplicate one and remove the extra copy before syncing.")
-            if(rows.any { it.conflict }) Copy("The phone and camera have different versions. Keep the camera copy or choose the phone copy for each one.")
-            rows.forEach { row ->
-                key(row.id) {
-                    val position=order.indexOf(row.id)
-                    val included=position>=0
-                    val usePhone=row.id in replacements
-                    val chosen=row.choose(usePhone)
-                    val name=if(chosen.cameraName.isBlank()) "Unnamed simulation" else chosen.name
-                    val hint=when {
-                        row.original==null -> if(included) "Add to camera" else "Phone only"
-                        !included -> "Remove from camera"
-                        row.conflict && usePhone -> "Replace ${row.original.name} with phone copy"
-                        else -> "Keep on camera"
-                    }
-                    HorizontalDivider(color=LocalContentColor.current.copy(alpha=.15f))
-                    Choice(name,hint,included) {
-                        order=if(it) order+row.id else order-row.id
-                    }
-                    if(included && row.conflict) {
-                        Options(listOf("Keep camera","Use phone"),if(usePhone) 1 else 0) { side ->
-                            replacements=ArrayList(if(side==1) replacements+row.id else replacements-row.id)
-                        }
-                    }
-                    if(included && order.size>1) Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        QuietButton(onClick={order=order.toMutableList().apply { add(position-1,removeAt(position)) }},enabled=position>0) { Text("Move up") }
-                        QuietButton(onClick={order=order.toMutableList().apply { add(position+1,removeAt(position)) }},enabled=position<order.lastIndex) { Text("Move down") }
-                    }
-                }
-            }
-            Copy(if(blankLabel) "A selected name would be blank on the camera. Rename the simulation in Tools or switch it off here."
-                else if(list.size>16) "Select at most 16 simulations."
-                else if(exportOnly) "The ZIP contains only HACKMERA.DAT. Replacing it changes the settings and film simulations on this card. Save the ZIP to your phone."
-                else if(!changed) "No changes yet."
-                else "Keep the camera connected until the copy is verified. Restart it to apply the changes.")
-        }},confirmButton={TextButton(onClick={
-            reviewing=null
-            if(sendSettings) sync(list) else checkNotNull(simulationsOnly)(list)
-        },enabled=enabled && list.size<=16 && (changed || exportOnly) && !plan.ambiguous && !blankLabel) {
-            Text(if(exportOnly)"Save ZIP" else "Save to camera")
-        }},dismissButton={TextButton(onClick={reviewing=null}) { Text("Back") }})
-}
-
-/** One shared review, available outside Settings. Only count actual edits.
- * A phone-only library is not a request to replace the user's camera looks. */
 @Composable internal fun SyncStrip(hub:Hub) {
     val card=hub.card?.takeIf { it.installed } ?: return
-    if(hub.installPending || hub.restorePending || hub.transferPending || hub.pendingCheck!=null)return
+    if(hub.installPending || hub.restorePending || hub.transferPending || hub.pendingCheck!=null) return
     val cfg=card.config ?: return
-    val current=hub.settings
-    val changes=remember(current,cfg.settings) { diff(cfg.settings,current).size }
-    val edits=remember(hub.changedLooks,cfg.films,hub.library) {
-        hub.library.filter { it.id in hub.changedLooks && cfg.films.cameraCopy(it)==null }.map { it.id }.toSet()
-    }
-    if(edits.isEmpty() && changes==0)return
-    val session=viewModel<SyncReviewSession>().current(card,hub.library,hub.galleryRevision)
+    val changes=diff(cfg.settings,hub.settings).size
+    val films=hub.filmsChanged
+    val syncing=hub.syncingChanges
+    if(!films && changes==0 && !syncing) return
     val label=listOfNotNull(
         if(changes>0) "$changes "+(if(changes==1)"setting" else "settings") else null,
-        if(edits.isNotEmpty()) "${edits.size} "+(if(edits.size==1)"simulation" else "simulations") else null
+        if(films) "Film changes" else null
     ).joinToString(" · ")
-    SyncPanel(session,cfg,hub.library,current,hub.canWriteCard && hub.busy==null,
-        hub.cardWriteWarning,hub.syncReview?.issue?.message,{_,_->},
-        simulationsOnly={ hub.sync(it,card,current,includeSettings=false) },
-        keepOnPhone={hub.keepLocal(edits)},prompt={ enabled,review ->
-            Row(Modifier.fillMaxWidth().background(Gold).clickable(enabled=enabled,onClick=review)
-                .heightIn(min=44.dp).padding(horizontal=16.dp,vertical=5.dp),
-                horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                Glyph(Mark.Refresh,tint=Ink,size=18)
-                Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=Ink)
-                Text(if(enabled)"Review & sync" else if(hub.canWriteCard)"Unsynced" else "Read only",
-                    style=MaterialTheme.typography.labelLarge,color=Ink)
-                if(enabled) Glyph(Mark.Right,tint=Ink,size=15)
-            }
-        }) { hub.sync(it,card,current) }
+    val enabled=hub.canWriteCard && hub.canChooseFilms
+    Row(Modifier.fillMaxWidth().background(Gold)
+        .clickable(enabled=enabled,role=Role.Button,onClick=hub::syncChanges)
+        .heightIn(min=48.dp).padding(horizontal=16.dp,vertical=6.dp),
+        horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+        if(syncing) {
+            CircularProgressIndicator(Modifier.size(20.dp),color=Ink,strokeWidth=2.dp)
+            Text(hub.busy.orEmpty(),style=MaterialTheme.typography.labelLarge,color=Ink)
+        } else {
+            Glyph(Mark.Refresh,tint=Ink,size=18)
+            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=Ink)
+            Text(when {
+                enabled -> "Sync to camera"
+                hub.canWriteCard -> "Unsynced"
+                !card.drive.canWrite && ManualSettings.eligible(card) -> "Export in Settings"
+                else -> "Read only"
+            },style=MaterialTheme.typography.labelLarge,color=Ink)
+            if(enabled) Glyph(Mark.Right,tint=Ink,size=15)
+        }
+    }
 }

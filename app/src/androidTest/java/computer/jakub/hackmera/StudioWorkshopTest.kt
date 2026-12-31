@@ -1,23 +1,18 @@
 package computer.jakub.hackmera
 
 import android.app.Application
-import android.content.Intent
+import android.graphics.BitmapFactory
 import android.content.SharedPreferences
-import android.net.Uri
-import androidx.activity.compose.LocalActivityResultRegistryOwner
-import androidx.activity.result.ActivityResultRegistry
-import androidx.activity.result.ActivityResultRegistryOwner
-import androidx.activity.result.contract.ActivityResultContract
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import computer.jakub.hackmera.camera.Entry
 import computer.jakub.hackmera.camera.sha256
+import computer.jakub.hackmera.media.Item
 import computer.jakub.hackmera.film.*
 import computer.jakub.hackmera.media.developed
 import computer.jakub.hackmera.ui.*
@@ -46,20 +41,11 @@ import java.util.UUID
     private lateinit var hub:Hub
     private val active=Simulation("Workshop",values=neutral.toMutableList().apply { set(1,28) })
     private val other=Simulation("Workshop night")
-    private val picker=object:ActivityResultRegistry(),ActivityResultRegistryOwner {
-        override val activityResultRegistry:ActivityResultRegistry get()=this
-        var code=0
-        override fun <I,O> onLaunch(requestCode:Int,contract:ActivityResultContract<I,O>,input:I,
-                                    options:ActivityOptionsCompat?) {
-            assertTrue(contract.createIntent(app,input).getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE,false))
-            code=requestCode
-        }
-    }
 
     @Before fun open() {
         test.setContent {
             hub=viewModel<Hub> { Hub(app).also { it.save(other);it.save(active) } }
-            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) { Theme { Studio(hub) } }
+            Theme { Studio(hub) }
         }
         test.waitForIdle()
     }
@@ -86,16 +72,16 @@ import java.util.UUID
         return data
     }
 
-    @Test fun multipleDocumentsAreReviewedTogetherAndSwipedWithoutChangingTheRecipe() {
+    @Test fun multipleRawPhotosAreReviewedTogetherAndSwipedWithoutChangingTheRecipe() {
         val files=(0..1).map { i -> folder.newFile("source$i.r10").apply { writeBytes(raw(i)) } }
-        val uris=files.map { Uri.fromFile(it) }
-        fun pick(items:List<Uri>) {
-            if(hub.frame!=null) test.onNodeWithText("Change source").performClick()
-            test.onNodeWithText("Choose several",substring=true).performScrollTo().performClick()
-            test.runOnIdle { assertTrue(picker.dispatchResult(picker.code,items)) }
+        fun local(file:java.io.File)=Item(Entry("RAW/"+file.name,file.path,file.length(),1),local=file,
+            digest=file.readBytes().sha256())
+        val photos=files.map(::local)
+        fun pick(items:List<Item>) {
+            test.runOnIdle { hub.previewMany(items,items) {} }
             test.waitUntil(10000) { hub.busy==null }
         }
-        pick(uris)
+        pick(photos)
         val frames=test.runOnIdle {
             assertNull(hub.problem)
             assertEquals(files.map { "original:${it.readBytes().sha256()}" },hub.studioSources.map { it.rotationKey })
@@ -104,12 +90,9 @@ import java.util.UUID
         waitFor(frames.first().name)
         test.onNodeWithContentDescription(frames.first().name).performTouchInput { swipeLeft() }
         test.waitUntil(5000) { hub.frame===frames.last() }
-        test.onNodeWithText("Save all 2").performClick()
-        test.onNodeWithText("Develop 2 JPEGs",substring=true).assertExists()
-        test.onNodeWithText("This photo").performClick()
-        test.onNodeWithText("Develop one JPEG",substring=true).assertExists()
-        test.onNodeWithText("All 2").performClick()
-        test.onNodeWithText("Save").performClick()
+        test.onNodeWithText("Develop 2").performClick()
+        test.onNodeWithText("Save as file").assertDoesNotExist()
+        test.onNodeWithText("Save to phone").assertDoesNotExist()
         test.waitUntil(15000) { hub.busy==null }
         test.runOnIdle {
             assertNull(hub.problem)
@@ -121,14 +104,14 @@ import java.util.UUID
             assertSame(frames.first(),hub.frame)
             assertEquals(active,hub.library.single { it.id==hub.active })
         }
-        pick(List(STUDIO_LIMIT+1){uris.first()})
+        pick(List(STUDIO_LIMIT+1){photos.first()})
         test.runOnIdle {
             assertEquals(frames,hub.studioSources)
-            assertTrue(hub.problem.orEmpty().contains("up to $STUDIO_LIMIT"))
+            assertNotNull(hub.problem)
             hub.problem=null
         }
         val broken=folder.newFile("bad.r10").apply { writeText("not a RAW file") }
-        pick(uris+Uri.fromFile(broken))
+        pick(photos+local(broken))
         test.runOnIdle {
             assertNotNull(hub.problem)
             assertEquals(frames,hub.studioSources)
@@ -136,11 +119,37 @@ import java.util.UUID
         files.forEachIndexed { i,file-> assertArrayEquals(raw(i),file.readBytes()) }
     }
 
+    @Test fun oneTapDevelopKeepsTheReviewedFilmAndRotationInTheGallery() {
+        val raw=ByteArray(1_152_000) { (it*31 xor (it ushr 5) xor 27).toByte() }
+        val frame=Frame(raw,width=800,name="Selected.dng",rotationKey="test-studio-original")
+        test.runOnIdle { hub.useFrame(frame) }
+        waitFor(frame.name)
+        test.onNodeWithContentDescription("Rotate preview").performClick()
+        test.onNodeWithText("Develop").performClick()
+        test.onNodeWithText("Save as file").assertDoesNotExist()
+        test.onNodeWithText("Save to phone").assertDoesNotExist()
+        test.waitUntil(15000) { hub.busy==null }
+        val photo=test.runOnIdle {
+            assertNull(hub.problem)
+            assertNull(hub.studioExport)
+            hub.phone.single { it.developed }
+        }
+        val expected=StudioExport(StudioFormat.JPEG,active,frame,1).encode()
+        val wanted=BitmapFactory.decodeByteArray(expected,0,expected.size)
+        val actual=BitmapFactory.decodeFile(requireNotNull(photo.local).path)
+        try {
+            assertEquals(600,actual.width)
+            assertEquals(800,actual.height)
+            assertTrue(wanted.sameAs(actual))
+        } finally { actual.recycle();wanted.recycle() }
+    }
+
     @Test fun contactSheetCanCompareTwoLooksWithoutSwitchingTheActiveFilm() {
         val frame=Frame(ByteArray(1_152_000),name="Workshop.raw")
         test.runOnIdle { hub.useFrame(frame) }
         waitFor(frame.name)
-        test.onNodeWithText("Compare").performClick()
+        test.onNodeWithText("Compare").assertDoesNotExist()
+        test.onNodeWithContentDescription("Compare films").performClick()
         test.onNodeWithText("Contact sheet").assertIsDisplayed()
         val target=hasContentDescription("Compare with ${other.name}")
         test.onNode(hasScrollToIndexAction()).performScrollToNode(target)

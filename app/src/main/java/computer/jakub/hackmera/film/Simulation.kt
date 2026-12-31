@@ -27,6 +27,23 @@ internal fun cameraLabel(name: String): String = Normalizer.normalize(name, Norm
     .replace(Regex("[\u0300-\u036f]"), "").replace('ł','L').replace('Ł','L')
     .uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9 .-]"), "?").take(19)
 
+/** Keep a copy distinguishable even after the camera shortens a film name.
+ * The suggested name is editable before saving. */
+internal fun duplicateFilmName(name:String,library:List<Simulation>):String {
+    val used=library.mapTo(hashSetOf()) { it.cameraName.trim() }
+    var number=1
+    while(true) {
+        val suffix=if(number==1) " copy" else " copy $number"
+        var prefix=name.take(19-suffix.length).trimEnd()
+        // Some letters expand when the camera label is normalised.
+        while(prefix.isNotEmpty() && (prefix.last().isHighSurrogate() || cameraLabel(prefix).length+suffix.length>19))
+            prefix=prefix.dropLast(1).trimEnd()
+        val candidate=(prefix+suffix).trim()
+        if(cameraLabel(candidate) !in used) return candidate
+        number++
+    }
+}
+
 val neutral = dials.map { it.initial }
 data class Simulation(
     val name: String,

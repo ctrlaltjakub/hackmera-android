@@ -6,7 +6,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import androidx.exifinterface.media.ExifInterface
@@ -14,6 +13,59 @@ import computer.jakub.hackmera.camera.MediaType
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
+import java.util.Locale
+
+private const val CAMERA_ROLL="DCIM/Camera/"
+private val clock=DateTimeFormatter.ofPattern("uuuu:MM:dd HH:mm:ss",Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
+internal fun ExifInterface.captureDate()=listOf(ExifInterface.TAG_DATETIME_ORIGINAL,ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_DATETIME).firstNotNullOfOrNull { tag ->
+    val t=getAttribute(tag) ?: return@firstNotNullOfOrNull null
+    runCatching { LocalDateTime.parse(t.replaceRange(10,11," "),clock) }.getOrNull()
+}
+
+private fun Item.takenAt():Long {
+    if(type==MediaType.PHOTO) runCatching {
+        open().buffered().use { ExifInterface(it).captureDate() }
+    }.getOrNull()?.let { return it.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() }
+    return file.modified
+}
+
+internal val Item.rollEligible get()=local!=null && type!=MediaType.RAW && galleryMime!=null
+private fun Item.legacyDirectory()=if(type==MediaType.VIDEO) "Movies/Hackmera/" else "Pictures/Hackmera/"
+
+// MediaStore scans the file after it becomes visible and drops DATE_TAKEN
+// if there is no embedded date. For a JPEG, add the same fallback time as
+// the Hackmera timeline to the public copy only. UTC makes the verified
+// export reproducible after changing the phone's time zone.
+private fun Item.forRoll(cache:File,copy:GalleryCopy,action:(GalleryCopy)->Unit) {
+    if(type!=MediaType.PHOTO || file.modified<=0 ||
+        open().buffered().use { ExifInterface(it).captureDate()!=null }) {
+        action(copy)
+        return
+    }
+    val temp=File.createTempFile("dated-",".jpg",cache)
+    try {
+        temp.outputStream().use(copy::write)
+        ExifInterface(temp).apply {
+            val utc=Instant.ofEpochMilli(file.modified).atOffset(ZoneOffset.UTC)
+            setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL,utc.format(clock))
+            setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL,"+00:00")
+            saveAttributes()
+        }
+        val size=temp.length()
+        val hash=temp.inputStream().use { transfer(it,null,size) }
+        action(GalleryCopy(temp,size,hash,copy.receipt))
+    } finally { temp.delete() }
+}
 
 internal val Item.galleryMime:String? get()=when(file.ext) {
     "JPG","JPEG" -> "image/jpeg"
@@ -25,6 +77,19 @@ internal val Item.galleryMime:String? get()=when(file.ext) {
 }
 
 internal class GalleryCopy(private val source:File,private val size:Long,private val digest:String,val receipt:File) {
+    // Keep an interrupted write out of the original's directory. It must
+    // never invalidate the private file inventory or orphan a visible copy.
+    fun record(cache:File,uri:Uri) {
+        val temp=File.createTempFile("roll-",".uri",cache)
+        try {
+            temp.outputStream().use { out ->
+                out.write(uri.toString().toByteArray())
+                out.fd.sync()
+            }
+            Files.move(temp.toPath(),receipt.toPath(),ATOMIC_MOVE,REPLACE_EXISTING)
+        } finally { temp.delete() }
+    }
+
     fun write(output:OutputStream) {
         check(source.inputStream().use { transfer(it,output,size) }==digest) { "The phone copy changed." }
     }
@@ -44,7 +109,7 @@ internal class GalleryCopy(private val source:File,private val size:Long,private
 }
 
 /** Only shared JPEGs get a rotation tag. Keep the camera originals and their
- * capture records unchanged. Each orientation can be shared once independently. */
+ * capture records unchanged. Receipts identify the exact exported orientation. */
 internal fun Item.withGalleryCopy(cache:File,turns:Int,save:(GalleryCopy)->Unit) {
     val original=checkNotNull(local)
     require(turns in 0..3 && galleryMime!=null)
@@ -73,7 +138,8 @@ private fun Uri.galleryRow(video:Boolean):Boolean {
 }
 
 /** Private storage remains the master. Only explicitly opted-in imports are copied to MediaStore. */
-internal fun expose(context:Context,item:Item,turns:Int,allowed:()->Boolean):Uri {
+internal fun expose(context:Context,item:Item,turns:Int,roll:Boolean=false,allowed:()->Boolean):Uri {
+    require(!roll || item.rollEligible)
     check(Build.VERSION.SDK_INT>=29) { "Use Save gallery copy on Android 8 or 9." }
     val blocked="This photo stays private. Review the NSFW option in Settings."
     check(allowed()) { blocked }
@@ -83,26 +149,56 @@ internal fun expose(context:Context,item:Item,turns:Int,allowed:()->Boolean):Uri
     val resolver=context.contentResolver
     var published:Uri?=null
     item.withGalleryCopy(context.cacheDir,turns) { copy ->
-        if(copy.alreadyShared {
-            val uri=Uri.parse(it)
-            check(uri.galleryRow(video))
-            published=uri
-            resolver.openInputStream(uri)
-        }) return@withGalleryCopy
+        val taken=item.takenAt()
+        if(copy.receipt.isFile && copy.receipt.length() in 1..512) {
+            val uri=Uri.parse(copy.receipt.readText())
+            if(uri.galleryRow(video)) {
+                if(roll) {
+                    // A legacy copy already shared by this app can move into
+                    // Camera without re-encoding or publishing it a second time.
+                    val row=ownedRow(context,item,copy,uri)
+                    if(row!=null) {
+                        check(allowed()) { blocked }
+                        if(row.path!=CAMERA_ROLL || row.pending) {
+                            val move=ContentValues().apply {
+                                if(row.path!=CAMERA_ROLL) put(MediaColumns.RELATIVE_PATH,CAMERA_ROLL)
+                                if(row.pending) put(MediaColumns.IS_PENDING,0)
+                                if(taken>0) put(MediaColumns.DATE_TAKEN,taken)
+                            }
+                            check(resolver.update(uri,move,row.where,row.values)==1)
+                        }
+                        published=uri
+                        return@withGalleryCopy
+                    }
+                } else {
+                    val row=ownedRow(context,item,copy,uri)
+                    if(row!=null) {
+                        if(row.pending) {
+                            check(allowed()) { blocked }
+                            check(resolver.update(uri,ContentValues().apply { put(MediaColumns.IS_PENDING,0) },row.where,row.values)==1)
+                        }
+                        published=uri
+                        return@withGalleryCopy
+                    }
+                }
+            }
+        }
 
         val info=ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME,item.file.name)
             put(MediaStore.MediaColumns.MIME_TYPE,type)
-            put(MediaStore.MediaColumns.RELATIVE_PATH,(if(video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES)+"/Hackmera")
-            if(item.file.modified>0) put(MediaStore.MediaColumns.DATE_TAKEN,item.file.modified)
+            put(MediaStore.MediaColumns.RELATIVE_PATH,if(roll) CAMERA_ROLL else item.legacyDirectory())
+            if(taken>0) put(MediaColumns.DATE_TAKEN,taken)
             put(MediaStore.MediaColumns.IS_PENDING,1)
         }
         val dest=checkNotNull(resolver.insert(store,info))
         try {
-            copy.save(resolver,dest)
+            if(roll) item.forRoll(context.cacheDir,copy) { it.save(resolver,dest) }
+            else copy.save(resolver,dest)
+            check(allowed()) { blocked }
+            copy.record(context.cacheDir,dest)
             check(allowed()) { blocked }
             check(resolver.update(dest,ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },null,null)==1)
-            copy.receipt.writeText(dest.toString())
             published=dest
         } catch (e:Exception) {
             resolver.delete(dest,null,null)
@@ -112,15 +208,43 @@ internal fun expose(context:Context,item:Item,turns:Int,allowed:()->Boolean):Uri
     return checkNotNull(published)
 }
 
-/** Only after explicit confirmation. A receipt alone cannot establish
- * ownership. Leave moved, edited, missing or unverifiable copies alone. */
-internal fun withdrawShared(context:Context,item:Item):Int {
-    val local=item.local ?: return 0
-    if(Build.VERSION.SDK_INT<29 || item.type==MediaType.VIDEO || item.galleryMime==null) return 0
+// A receipt is only a hint. Bind a move or deletion to the very same
+// provider generation, owner, path, name, size and verified bytes. Android
+// appends " (n)" to avoid overwriting unrelated photos with the same name.
+private data class OwnedRow(val where:String,val values:Array<String>) {
+    val path get()=values[1]
+    val pending get()=values[3]=="1"
+}
+
+private fun ownedRow(context:Context,item:Item,copy:GalleryCopy,uri:Uri):OwnedRow? {
+    check(uri.galleryRow(item.type==MediaType.VIDEO))
     val resolver=context.contentResolver
     val version=if(Build.VERSION.SDK_INT>=30) MediaColumns.GENERATION_MODIFIED else MediaColumns.DATE_MODIFIED
     val columns=arrayOf(MediaColumns.OWNER_PACKAGE_NAME,MediaColumns.RELATIVE_PATH,MediaColumns.DISPLAY_NAME,
         MediaColumns.IS_PENDING,MediaColumns.SIZE,version)
+    val row=checkNotNull(resolver.query(uri,columns,null,null,null)).use { cursor ->
+        if(cursor.count==0) return null
+        check(cursor.count==1 && cursor.moveToFirst())
+        Array(columns.size) { checkNotNull(cursor.getString(it)) }
+    }
+    val name=item.file.name
+    val numbered=Regex(Regex.escape(name.substringBeforeLast('.'))+" [(][1-9][0-9]*[)]"+
+        Regex.escape("."+name.substringAfterLast('.')),RegexOption.IGNORE_CASE)
+    check(row[0]==context.packageName && (row[1]==item.legacyDirectory() || row[1]==CAMERA_ROLL) &&
+        (row[2].equals(name,true) || numbered.matches(row[2])) && row[3] in setOf("0","1"))
+    fun matches(expected:GalleryCopy)=expected.alreadyShared { if(it==uri.toString()) resolver.openInputStream(uri) else null }
+    if(!matches(copy)) {
+        check(row[1]==CAMERA_ROLL && item.type==MediaType.PHOTO)
+        item.forRoll(context.cacheDir,copy) { dated -> check(dated!==copy && matches(dated)) }
+    }
+    return OwnedRow(columns.joinToString(" AND ") { "$it=?" },row)
+}
+
+/** A deleted original's receipts are part of its undo record and must stay
+ * byte-for-byte intact until the original is restored. */
+internal fun withdrawShared(context:Context,item:Item,keep:Uri?=null,retainReceipts:Boolean=false):Int {
+    val local=item.local ?: return 0
+    if(Build.VERSION.SDK_INT<29 || item.galleryMime==null) return 0
     var uncertain=0
     for(turns in 0..(if(item.type==MediaType.PHOTO) 3 else 0)) {
         val receipt=File(local.parentFile,if(turns==0) "public" else "public-$turns")
@@ -128,25 +252,25 @@ internal fun withdrawShared(context:Context,item:Item):Int {
         try {
             check(receipt.length() in 1..512)
             val uri=Uri.parse(receipt.readText())
-            check(uri.galleryRow(false))
-            val row=checkNotNull(resolver.query(uri,columns,null,null,null)).use { cursor ->
-                if(cursor.count==0) return@use null
-                check(cursor.count==1 && cursor.moveToFirst())
-                Array(columns.size) { checkNotNull(cursor.getString(it)) }
-            } ?: continue
-            check(row[0]==context.packageName && row[1]=="Pictures/Hackmera/" &&
-                row[2]==item.file.name && row[3]=="0")
+            if(uri==keep) continue
             item.withGalleryCopy(context.cacheDir,turns) { copy ->
-                check(copy.alreadyShared {
-                    if(it==uri.toString()) resolver.openInputStream(uri) else null
-                })
-                // Require the same owner, location, size and generation at deletion.
-                check(resolver.delete(uri,columns.joinToString(" AND ") { "$it=?" },row)==1)
+                val row=ownedRow(context,item,copy,uri)
+                if(row!=null) check(context.contentResolver.delete(uri,row.where,row.values)==1)
             }
-            receipt.delete()
+            if(!retainReceipts) check(receipt.delete())
         } catch(_:Exception) { uncertain++ }
     }
     return uncertain
+}
+
+/** Publish and verify the replacement before retiring a previous orientation.
+ * Never delete a row another app has changed, even when the name still fits. */
+internal fun syncRollItem(context:Context,item:Item,turns:Int,allowed:()->Boolean):Uri {
+    val uri=expose(context,item,turns,roll=true,allowed=allowed)
+    check(withdrawShared(context,item,keep=uri)==0) {
+        "An earlier gallery copy changed. Check the camera roll."
+    }
+    return uri
 }
 
 internal fun writeOrientation(temp:File,turns:Int) {
@@ -163,4 +287,10 @@ internal fun writeOrientation(temp:File,turns:Int) {
         saveAttributes()
     }
     check(ExifInterface(temp).getAttributeInt(ExifInterface.TAG_ORIENTATION,0)==orientation)
+}
+
+internal fun Item.hasSharedReceipt():Boolean {
+    val directory=local?.parentFile ?: return false
+    return File(directory,"public").isFile || type==MediaType.PHOTO &&
+        (1..3).any { File(directory,"public-$it").isFile }
 }

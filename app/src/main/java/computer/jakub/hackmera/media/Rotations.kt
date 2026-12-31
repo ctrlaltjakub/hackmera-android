@@ -57,16 +57,22 @@ internal class Rotations(private val prefs:SharedPreferences) {
     private fun read(at:String)=turns[at] ?: prefs.getInt("rotation:$at",0)
     @Synchronized fun get(key:String)=read(target(key))
 
-    @Synchronized fun rotate(key:String,partner:String?=null) {
+    @Synchronized fun rotate(key:String,partner:String?=null):Set<String> {
         val at=target(key)
         val n=(read(at)+1)%4
         val edit=prefs.edit()
-        for(photo in listOfNotNull(at,partner?.let(::target))) {
+        val other=partner?.let(::target) ?: prefs.getString("pairTurn:$at",null)
+        if(partner!=null && other!=null)
+            edit.putString("pairTurn:$at",other).putString("pairTurn:$other",at)
+        for(photo in listOfNotNull(at,other)) {
             turns[photo]=n
             edit.putInt("rotation:$photo",n)
         }
         edit.apply()
+        return listOfNotNull(at,other).toSet()
     }
+
+    @Synchronized fun affected(key:String,changed:Set<String>)=target(key) in changed
 
     /** Batch the preference writes for an import. Only verified pairs enter the
      * batch. Gallery exports in the same import can use each edit immediately. */
@@ -75,7 +81,7 @@ internal class Rotations(private val prefs:SharedPreferences) {
         private fun edit()=changes ?: prefs.edit().also { changes=it }
 
         fun verified(camera:Item,phone:Item) {
-            if(camera.type==MediaType.VIDEO || camera.file.key!=phone.file.key ||
+            if(camera.type==MediaType.VIDEO || camera.type!=phone.type ||
                 camera.file.size!=phone.file.size || phone.digest.isEmpty()) return
             val from=id(camera.listingKey)
             val to=id(phone.rotationKey)

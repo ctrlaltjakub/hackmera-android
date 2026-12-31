@@ -2,21 +2,24 @@ package computer.jakub.hackmera
 
 import android.app.Application
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import computer.jakub.hackmera.camera.Entry
 import computer.jakub.hackmera.camera.sha256
 import computer.jakub.hackmera.film.*
+import computer.jakub.hackmera.media.Item
+import computer.jakub.hackmera.ui.RawPicker
 import computer.jakub.hackmera.ui.Studio
 import computer.jakub.hackmera.ui.Theme
 import kotlinx.coroutines.CompletableDeferred
@@ -50,11 +53,23 @@ import java.nio.ByteOrder
         }
     }
 
+    private val sources=mutableStateOf<List<Item>?>(null)
+    private fun showSources(vararg files:File) {
+        val items=files.map { file ->
+            Item(Entry(file.name,file.name,file.length(),file.lastModified()),local=file,digest=file.readBytes().sha256())
+        }
+        test.runOnIdle { sources.value=items }
+    }
+
     private fun open(initial:Frame?=null) {
         test.setContent {
             hub=viewModel<Hub> { Hub(app).apply { if(initial!=null) useFrame(initial) } }
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
-                Theme { Studio(hub) }
+                Theme {
+                    val files=sources.value
+                    if(files==null) Studio(hub)
+                    else RawPicker(hub,files,help={},close={sources.value=null})
+                }
             }
         }
         test.waitForIdle()
@@ -72,7 +87,11 @@ import java.nio.ByteOrder
         open()
         val current=test.runOnIdle { hub.library.first() }
         val export=test.onNodeWithText("Export PNG")
+        val more=test.onNodeWithContentDescription("More options for ${current.name}")
+        test.onNodeWithContentDescription("Library").performClick()
+        more.performScrollTo().performClick()
         export.performClick()
+        more.performClick()
         export.assertIsNotEnabled()
         test.runOnIdle { picker.finish(null) }
         export.assertIsEnabled().performClick()
@@ -83,9 +102,8 @@ import java.nio.ByteOrder
         }
         completed()
         assertEquals(current,Recipe.read(png.readBytes()))
-        test.onNode(hasScrollToIndexAction()).performScrollToIndex(7)
-        test.onNodeWithText("Tools").performClick()
-        test.onNodeWithText("Back up as JSON").performScrollTo().performClick()
+        more.performClick()
+        test.onNodeWithText("Back up as JSON").performClick()
         val json=folder.newFile("recipe.json")
         test.runOnIdle {
             assertEquals("application/json",picker.intent.type)
@@ -103,16 +121,14 @@ import java.nio.ByteOrder
         val renamed=folder.newFile("Renamed.dng").apply { writeBytes(jpeg) }
         open(source)
         val library=test.runOnIdle { hub.library }
-        test.onNodeWithText("Change source").performClick()
-        test.onNodeWithText("Choose RAW file").performScrollTo().performClick()
-        test.runOnIdle {
-            val types=checkNotNull(picker.intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
-            assertTrue("image/x-adobe-dng" in types && "application/octet-stream" in types)
-            assertFalse(types.any { it=="image/jpeg" || '*' in it })
-            picker.finish(renamed)
-        }
+        test.onNodeWithText("Change RAW").performClick()
+        test.onNodeWithText("RAW photos").assertIsDisplayed()
+        test.onNodeWithContentDescription("Back to preview").performClick()
+        showSources(renamed)
+        test.onNodeWithContentDescription("RENAMED").performClick()
         test.waitUntil(10000) { hub.busy==null }
         test.runOnIdle {
+            assertEquals(0,picker.code)
             assertTrue(hub.problem.orEmpty().contains("JPEG"))
             assertSame(source,hub.frame)
             assertEquals(library,hub.library)
@@ -121,42 +137,21 @@ import java.nio.ByteOrder
         assertArrayEquals(jpeg,renamed.readBytes())
     }
 
-    @Test fun delayedJpegUsesTheReviewedSourceAndRotation() {
-        val raw=ByteArray(1_152_000) { (it*31 xor (it ushr 5) xor 27).toByte() }
-        val source=Frame(raw=raw,width=800,name="Selected.dng",rotationKey="test-studio-original")
-        open(source)
-        test.onNodeWithText("Save JPEG").performClick()
-        val output=folder.newFile("reviewed.jpg")
-        val film=test.runOnIdle {
-            assertEquals("image/jpeg",picker.intent.type)
-            assertTrue(picker.intent.getStringExtra(Intent.EXTRA_TITLE)!!.startsWith("Selected - "))
-            val film=hub.library.first()
-            hub.useFrame(Frame(raw=ByteArray(raw.size),width=960,name="Other.dng"))
-            film
-        }
-        test.runOnIdle { picker.finish(output) }
-        completed()
-        val expected=StudioExport(StudioFormat.JPEG,film,source).encode()
-        assertArrayEquals(expected,output.readBytes())
-        val rotated=StudioExport(StudioFormat.JPEG,film,source,1).encode()
-        val image=BitmapFactory.decodeByteArray(rotated,0,rotated.size)
-        try {
-            assertEquals(600,image.width)
-            assertEquals(800,image.height)
-        } finally { image.recycle() }
-    }
-
     @Test fun busyOrLostRequestsLeaveTheDestinationAlone() {
         open(Frame(raw=ByteArray(1_152_000),width=800,name="Test.dng"))
         val destination=folder.newFile("unchanged").apply { writeText("keep") }
         val png=test.onNodeWithText("Export PNG")
-        val jpg=test.onNodeWithText("Save JPEG")
+        val jpg=test.onNodeWithText("Develop")
+        val current=test.runOnIdle { hub.library.first() }
+        val more=test.onNodeWithContentDescription("More options for ${current.name}")
+        test.onNodeWithContentDescription("Library").performClick()
+        more.performScrollTo().performClick()
         png.performClick()
         val pending=CompletableDeferred<Unit>()
         test.runOnIdle { hub.runTask("Pending save",{pending.await()}) {} }
         try {
             test.runOnIdle { picker.finish(destination) }
-            png.assertIsNotEnabled()
+            test.onNodeWithContentDescription("Back to editor").performClick()
             jpg.assertIsNotEnabled()
             test.runOnIdle {
                 assertTrue(hub.problem.orEmpty().contains("interrupted"))
@@ -164,7 +159,10 @@ import java.nio.ByteOrder
             }
         } finally { pending.complete(Unit) }
         completed()
-        jpg.performClick()
+        jpg.assertIsEnabled()
+        test.onNodeWithContentDescription("Library").performClick()
+        more.performScrollTo().performClick()
+        png.performClick()
         test.runOnIdle {
             hub.studioExport=null // Process recreation lost the in-memory request.
             picker.finish(destination)
@@ -194,9 +192,8 @@ import java.nio.ByteOrder
         test.runOnIdle { hub.rotate(uri) }
         fun pick(data:ByteArray,expected:Int) {
             raw.writeBytes(data)
-            if(hub.frame!=null)test.onNodeWithText("Change source").performClick()
-            test.onNodeWithText("Choose RAW file").performClick()
-            test.runOnIdle { picker.finish(raw) }
+            showSources(raw)
+            test.onNodeWithContentDescription("TEST").performClick()
             completed()
             val key="original:${data.sha256()}"
             test.runOnIdle {
@@ -219,12 +216,28 @@ import java.nio.ByteOrder
         val raw=folder.newFile("test.r10").apply { writeBytes(rawBytes()) }
         open()
         test.runOnIdle { hub.updateSettings(hub.settings.copy(detail=false)) }
-        test.onNodeWithText("Choose RAW file").performClick()
-        test.runOnIdle {
-            picker.finish(raw)
-            hub.updateSettings(hub.settings.copy(detail=true))
-        }
+        showSources(raw)
+        test.onNodeWithContentDescription("TEST").performClick()
+        test.runOnIdle { hub.updateSettings(hub.settings.copy(detail=true)) }
         completed()
         test.runOnIdle { assertEquals(800,hub.frame?.width) }
+    }
+
+    @Test fun rawGallerySelectsInTapOrderAndExcludesJpegsWithoutOpeningAndroidFiles() {
+        val first=folder.newFile("first.r10").apply { writeBytes(rawBytes(1)) }
+        val second=folder.newFile("second.r10").apply { writeBytes(rawBytes(2)) }
+        val jpeg=folder.newFile("third.jpg")
+        open()
+        showSources(first,jpeg,second)
+        test.onNodeWithContentDescription("THIRD").assertDoesNotExist()
+        test.onNodeWithText("Select").performClick()
+        test.onNodeWithContentDescription("SECOND").performClick()
+        test.onNodeWithContentDescription("FIRST").performClick()
+        test.onNodeWithText("Open 2 photos").performClick()
+        completed()
+        test.runOnIdle {
+            assertEquals(listOf("second.r10","first.r10"),hub.studioSources.map { it.name })
+            assertEquals(0,picker.code)
+        }
     }
 }

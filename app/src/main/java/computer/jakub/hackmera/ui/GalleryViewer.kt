@@ -66,8 +66,9 @@ private fun Item.info(): Info {
 @Composable internal fun ItemViewer(
     hub:Hub, row:List<Item>, index:Int, pairs:Map<String,Item>, checked:Boolean, thumbs:Thumbnails,
     close:()->Unit, move:(Int)->Unit, open:(Item)->Unit, studio:()->Unit,
-    saveFile:(Item,Boolean)->Unit,writable:Boolean,remove:(List<Item>)->Unit,send:(List<Item>)->Unit,
-    origin:Rect?=null,reviewRaw:((List<Item>)->Unit)?=null,checks:Map<String,ImportCheck>?=null
+    saveFile:(Item,Boolean)->Unit,writable:Boolean,remove:(List<Item>)->Unit,send:(CameraReturn)->Unit,
+    origin:Rect?=null,reviewRaw:((List<Item>)->Unit)?=null,checks:Map<String,ImportCheck>?=null,
+    phoneCopy:Item?=null
 ) {
     val pager=rememberPagerState(index) { row.size }
     val scope=rememberCoroutineScope()
@@ -126,13 +127,14 @@ private fun Item.info(): Info {
     }
     val marked=both.firstOrNull { hashOf(it) in favorites }
     val owner=marked ?: both.firstOrNull { it.type==MediaType.PHOTO } ?: item
+    fun originalKey(i:Item)=hashOf(i).takeIf { it.isNotEmpty() }?.let { "original:$it" }
     @Composable fun favorite() {
         val active=marked!=null
         IconToggleButton(checked=active,enabled=enabled && checked &&
             (movie || preview?.rotationKey!=null && (pair==null || partner!=null)),
             onCheckedChange={
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                hub.star(owner,if(owner===item)preview?.rotationKey else partner)
+                hub.star(owner,originalKey(owner),both.firstOrNull { it!==owner }?.let(::originalKey))
             }) {
             Glyph(if(active) Mark.Starred else Mark.Star,
                 if(active)"Remove from favorites" else "Add to favorites",
@@ -210,19 +212,13 @@ private fun Item.info(): Info {
             if(privacy==true && revealed) Copy("Unmark NSFW to share this photo.")
             if(checked && item.type==MediaType.RAW && canViewOriginal) {
                 LineAction(Mark.Film,"Open in film simulations") {
-                    if(enabled) hub.preview(item,both) {
-                        val recorded=hub.frame?.capture?.recordedSimulation(hub.library,hub.card?.config?.films.orEmpty())
-                        if(recorded!=null) {
-                            if(hub.library.any { it.id==recorded.id }) hub.active=recorded.id else hub.save(recorded)
-                        }
-                        studio()
-                    }
+                    if(enabled) hub.preview(item,both) { studio() }
                 }
             }
             if(item.card!=null) {
-                ViewerImport(checked,checks,pairs,item,enabled) {hub.importMedia(both)}
-            } else if(checked && writable && both.all { it.canReturnToCard }) {
-                Action("Copy to camera",Mark.Upload,enabled,Gold) {send(both)}
+                ViewerImport(checked,checks,pairs,item,enabled) {hub.importMedia(it)}
+            } else if(writable || checks!=null) {
+                ViewerReturn(checked,checks,pairs,item,writable,enabled,send)
             }
             if(pair!=null) FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 QuietButton(onClick={open(pair)},enabled=settled) {Text(pair.type.label)}
@@ -230,7 +226,8 @@ private fun Item.info(): Info {
                     QuietButton(onClick={reviewRaw(listOf(raw))},enabled=enabled) {Text("Delete RAW only")}
                 }
             }
-            if(item.local!=null && item.galleryMime!=null) OpenPhoneGallery(hub,item,enabled,saveFile)
+            val local=phoneCopy ?: item.takeIf { it.local!=null }
+            if(local?.galleryMime!=null) OpenPhoneGallery(hub,local,enabled,saveFile)
             if(preview?.bitmap!=null || film!=null || details.facts.isNotEmpty() || pair!=null) {
                 FileDetails(item,metadataItem,pair,film,details,preview)
             }
@@ -321,19 +318,57 @@ private fun Item.info(): Info {
     }
 }
 
+@Composable internal fun ViewerReturn(paired:Boolean,checks:Map<String,ImportCheck>?,
+                                      pairs:Map<String,Item>,item:Item,writable:Boolean,
+                                      enabled:Boolean,send:(CameraReturn)->Unit) {
+    val transfer=if(paired && checks!=null) GalleryIndex(pairs,checks).cameraReturn(listOf(item)) else null
+    when {
+        transfer!=null && transfer.missing.isEmpty() -> Row(
+            Modifier.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Glyph(Mark.Check)
+            Text(if(item.key in pairs)"JPEG and RAW on camera" else "On camera")
+        }
+        !writable -> Unit
+        !paired || checks==null -> {
+            val waiting by produceState(false,item.key) { delay(300); value=true }
+            Box(Modifier.heightIn(min=32.dp),contentAlignment=Alignment.CenterStart) {
+                if(waiting) Copy("Checking camera copies…")
+            }
+        }
+        transfer==null -> Copy("Couldn’t verify the camera copy. Reopen the gallery to retry.")
+        transfer.originals.all { it.canReturnToCard } -> {
+            val action=when {
+                transfer.missing.size==transfer.originals.size -> "Copy to camera"
+                transfer.missing.first().type==MediaType.RAW -> "Copy missing RAW to camera"
+                else -> "Copy missing JPEG to camera"
+            }
+            Action(action,Mark.Upload,enabled,Gold) {send(transfer)}
+        }
+    }
+}
+
 /** A new scan has no answer yet. Never treat a missing answer as a missing file. */
 @Composable internal fun ViewerImport(paired:Boolean,checks:Map<String,ImportCheck>?,
-                                      pairs:Map<String,Item>,item:Item,enabled:Boolean,import:()->Unit) {
+                                      pairs:Map<String,Item>,item:Item,enabled:Boolean,import:(List<Item>)->Unit) {
     val pair=pairs[item.key]
-    val saved=if(paired && checks!=null) GalleryIndex(pairs,checks).saved(item) else null
+    val index=if(paired && checks!=null) GalleryIndex(pairs,checks) else null
+    val batch=index?.takeIf { it.saved(item)!=null }?.importBatch(listOf(item),newOnly=false,grouped=true)
     when {
-        saved==true -> Row(Modifier.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically,
+        batch!=null && batch.isEmpty() -> Row(Modifier.heightIn(min=32.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Glyph(Mark.Check)
             Text(if(pair==null)"On phone" else "JPEG and RAW on phone")
         }
-        saved==false -> Action(if(pair==null)"Import to phone" else "Import JPEG + RAW",
-            Mark.Save,enabled,Gold,click=import)
+        batch!=null -> {
+            val action=when {
+                pair==null -> "Import to phone"
+                batch.size==2 -> "Import JPEG + RAW"
+                batch.single().type==MediaType.RAW -> "Import missing RAW"
+                else -> "Import missing JPEG"
+            }
+            Action(action,Mark.Save,enabled,Gold) { import(batch) }
+        }
         !paired || checks==null -> {
             val waiting by produceState(false,item.key) { delay(300); value=true }
             Box(Modifier.heightIn(min=32.dp),contentAlignment=Alignment.CenterStart) {

@@ -10,9 +10,21 @@ class IncomingSimulationsTest {
         val older=Simulation("Old")
         val renamed=Simulation("Marine")
         val captured=Capture(12,960,renamed.cameraName,renamed.values)
-        assertSame(renamed,captured.recordedSimulation(listOf(older,renamed),emptyList()))
-        assertSame(renamed,captured.recordedSimulation(listOf(older),listOf(renamed)))
-        assertSame(older,captured.recordedSimulation(listOf(older),emptyList()))
+        assertSame(renamed,captured.matchingSimulation(listOf(older,renamed)))
+        assertSame(older,captured.matchingSimulation(listOf(older)))
+        assertNull(captured.matchingSimulation(listOf(older,Simulation("Other"))))
+        assertNull(captured.matchingSimulation(emptyList()))
+        assertNull(captured.copy(values=null).matchingSimulation(listOf(renamed)))
+        assertNull(captured.matchingSimulation(listOf(renamed.copy(values=Simulation.example().values))))
+    }
+    @Test fun duplicateNamesStayDistinctOnTheCameraAfterAccentFoldingAndTruncation() {
+        assertEquals("Été copy 2",duplicateFilmName("Été",listOf(Simulation("ETE COPY"))))
+        val original=Simulation("Long film 2025 extended")
+        val first=Simulation(duplicateFilmName(original.name,listOf(original)))
+        val second=Simulation(duplicateFilmName(original.name,listOf(original,first)))
+        assertTrue(first.cameraName.endsWith(" COPY"))
+        assertTrue(second.cameraName.endsWith(" COPY 2"))
+        assertNotEquals(original.cameraName,first.cameraName)
     }
     private val source=Simulation.example().copy(name="Été")
     private fun roundTrip(vararg items:Simulation) =
@@ -33,7 +45,7 @@ class IncomingSimulationsTest {
         val original=source.copy(name="123456789012345678 Summer")
         val saved=roundTrip(original).single()
         val recorded=Capture(12,960,saved.name,saved.values)
-        assertSame(original,recorded.recordedSimulation(listOf(source,original),emptyList()))
+        assertSame(original,recorded.matchingSimulation(listOf(source,original)))
     }
 
     @Test fun allCameraCopiesPersistButSendingStaysSelective() {

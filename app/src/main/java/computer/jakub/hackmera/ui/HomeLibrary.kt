@@ -61,8 +61,8 @@ import kotlinx.coroutines.*
         }
     } }
     Panel {
-        LineAction(Mark.Photos,"Phone gallery",
-            if(library.isEmpty())"Browse imported photos and videos." else null) { gallery(null) }
+        LineAction(Mark.Photos,"Hackmera gallery",
+            if(library.isEmpty())"Browse photos and videos." else null) { gallery(null) }
         if(latest.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                 latest.forEach { item ->

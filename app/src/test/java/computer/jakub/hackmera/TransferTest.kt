@@ -72,8 +72,11 @@ class TransferTest {
         File(drive.root,"HACKLOG.TXT").appendText("Volume 953856 clusters of 32768 bytes.\r\n")
         val verified=inspect(drive,releases).copy(freeBytes=free)
         assertEquals(64L,verified.shotsLeft)
+        assertFalse(verified.shotsIncludeRaw)
         val raw=config.copy(settings=config.settings.copy(raw=true))
         assertEquals(5L,verified.copy(config=raw).shotsLeft)
+        assertTrue(verified.copy(config=raw).shotsIncludeRaw)
+        assertFalse(verified.copy(config=raw,afterRestore=true).shotsIncludeRaw)
         assertNull(verified.copy(freeBytes=null).shotsLeft)
     }
 

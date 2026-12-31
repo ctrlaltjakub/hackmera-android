@@ -42,7 +42,7 @@ private data class Shortcut(val tip:Tip,val title:String,val gesture:String,val 
             if(recent) add(Shortcut(Tip.Stamp,"Photo stamp","Settings → Photo stamp",
                 "Choose Off, Date or Date + time. The calendar means the stamp is on. Only the JPEG gets a stamp."))
             add(Shortcut(Tip.Raw,"Shoot RAW","Settings → Photo format",
-                "Choose RAW + JPG for two files from one shot. Import the RAW file to try different looks in Simulations."))
+                "Choose RAW + JPG for two files from one shot. Choose the RAW photo in Films to try different looks."))
             add(Shortcut(Tip.Delete,"Delete a shot","Hold Play for 2 seconds",
                 "Tap Play to browse. Stop any video first. Check the file before confirming. A paired RAW is deleted with its JPEG."))
             if(safe && (version==null || HybridKit.remoteMenu(version)))

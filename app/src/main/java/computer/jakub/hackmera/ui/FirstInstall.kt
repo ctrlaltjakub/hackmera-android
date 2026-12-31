@@ -25,7 +25,6 @@ import computer.jakub.hackmera.camera.HardwareSupport
 /** Only for a first install with unknown hardware. Verified refers to the v008 file. */
 @Composable internal fun FirstInstallPlan(key:Any,ready:Boolean,verified:Boolean,owner:Boolean=false,start:(Boolean)->Unit) {
     val eligible=ready && verified
-    var delay by remember(key,eligible,owner) { mutableStateOf(false) }
     var charged by remember(key,eligible,owner) { mutableStateOf(false) }
     var accepted by remember(key,eligible,owner) { mutableStateOf(false) }
     var confirming by remember(key,eligible,owner) { mutableStateOf(false) }
@@ -56,16 +55,6 @@ import computer.jakub.hackmera.camera.HardwareSupport
         }
         HorizontalDivider()
         if(verified && !ready) Copy("Preparation is unavailable. Check the connection and wait for any other task to finish.")
-        if(verified && !owner) {
-            Choice("Allow muting the startup sound",
-                if(delay) "The chime plays after Hackmera loads. Without a working Hackmera card, startup is silent."
-                else "Off keeps the original startup sound. You can only choose this during installation.",
-                delay,eligible) {
-                reset()
-                delay=it
-            }
-            HorizontalDivider()
-        }
         InstallCheck(if(owner) "This is the same fully charged camera and card I restored to Kodak v008. I haven’t changed its software since."
             else "This camera still runs its original Kodak software. I fully charged it and selected its own card.",charged,eligible) { charged=it }
         InstallCheck("I accept the risk that this camera could stop working permanently with no way to recover it over USB.",accepted,eligible) { accepted=it }
@@ -77,14 +66,13 @@ import computer.jakub.hackmera.camera.HardwareSupport
         text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Copy("Keep this app open and USB-C connected while Hackmera backs up the card and copies the v008 installer.")
-                if(delay) Copy("You chose a delayed startup sound. This changes how the camera starts so you can mute the chime later in Settings.")
                 Copy("On the next startup, the camera erases and rewrites its software, including the part that starts it. This resets settings. The card backup can’t restore a camera that won’t start.")
             }
         },
         confirmButton={ Button(onClick={
             if(confirming && charged && accepted && eligible) {
                 reset()
-                start(delay)
+                start(false) // Keep the original startup chime.
             }
         }) { Text("Back up & prepare install") } },
         dismissButton={ TextButton(onClick={ reset() }) { Text("Cancel") } }

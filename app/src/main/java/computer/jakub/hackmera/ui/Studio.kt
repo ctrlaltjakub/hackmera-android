@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
-import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -37,7 +36,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import computer.jakub.hackmera.Hub
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.film.*
-import computer.jakub.hackmera.media.Raw
 import kotlinx.coroutines.*
 import kotlin.math.*
 import kotlin.random.Random
@@ -53,7 +51,7 @@ fun Simulation.cover():ByteArray=StudioExport(StudioFormat.PNG,this).encode()
 fun String.filename() = replace(Regex("""[\\/:*?"<>|]"""),"-").trim().trimEnd('.').ifEmpty { "Simulation" }
 
 private enum class Naming(val title:String) {
-    NEW("New simulation"), RENAME("Rename simulation"), DUPLICATE("Duplicate simulation")
+    NEW("New simulation"), RENAME("Edit name and icon"), DUPLICATE("Duplicate simulation")
 }
 
 // Keep undo through rotation and tab changes. The two stacks together hold
@@ -77,31 +75,6 @@ private enum class Naming(val title:String) {
     fun editIcon() { editingId=sim?.id;detail="icon" }
     var naming by rememberSaveable { mutableStateOf<Naming?>(null) }
     var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
-    val rawTypes=arrayOf("image/x-adobe-dng","image/dng","image/tiff","application/octet-stream")
-    fun readPhotos(uris:List<Uri>) {
-        if(uris.isEmpty()) return
-        val extraDetail=hub.settings.detail
-        hub.runTask("Opening RAW photos",{
-            require(uris.size<=STUDIO_LIMIT) { "Choose up to $STUDIO_LIMIT RAW photos at a time." }
-            // Only swap the selection once every file has been read and checked.
-            uris.map { uri ->
-                currentCoroutineContext().ensureActive()
-                val data=requireNotNull(context.contentResolver.openInputStream(uri)).use { it.prefix(Raw.MAX+1) }
-                val decoded=Raw.decode(data)
-                val name=runCatching {
-                    context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
-                        if(it.moveToFirst()) it.getString(0) else null
-                    }
-                }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Charmera RAW"
-                // A document can be replaced without changing its URI.
-                val frame=decoded.studioFrame(name,"original:${data.sha256()}",extraDetail)
-                check(uris.size==1 || hub.framePrivacy(frame)==false) { "Open private photos individually." }
-                frame
-            }
-        }) { hub.useFrames(it);detail="" }
-    }
-    val rawInput=rememberLauncherForActivityResult(OpenDocument()) { readPhotos(listOfNotNull(it)) }
-    val several=rememberLauncherForActivityResult(OpenMultipleDocuments()) { readPhotos(it) }
     val recipeInput=rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null) hub.runTask("Importing simulation",{
             Recipe.read(requireNotNull(context.contentResolver.openInputStream(uri)).use { it.prefix(2_000_001) })
@@ -133,18 +106,16 @@ private enum class Naming(val title:String) {
     }
     val png=rememberLauncherForActivityResult(CreateDocument(StudioFormat.PNG.mime)) { complete(StudioFormat.PNG,it) }
     val json=rememberLauncherForActivityResult(CreateDocument(StudioFormat.JSON.mime)) { complete(StudioFormat.JSON,it) }
-    val jpeg=rememberLauncherForActivityResult(CreateDocument(StudioFormat.JPEG.mime)) { complete(StudioFormat.JPEG,it) }
-    fun export(item:Simulation,format:StudioFormat=StudioFormat.PNG,source:Frame?=null) {
-        if(hub.busy!=null || hub.studioExport!=null) return
-        val request=StudioExport(format,item,source,source?.let { hub.rotation(it.rotationKey) } ?: 0)
-        val prefix=if(source==null) "" else source.name.substringBeforeLast('.').filename()+" - "
+    fun export(item:Simulation,format:StudioFormat) {
+        if(!canExport) return
         val launcher=when(format) {
             StudioFormat.PNG -> png
             StudioFormat.JSON -> json
-            StudioFormat.JPEG -> jpeg
+            StudioFormat.JPEG -> return // Develop goes directly to Gallery.
         }
+        val request=StudioExport(format,item)
         hub.studioExport=request
-        runCatching { launcher.launch(prefix+item.name.filename()+"."+format.extension) }.onFailure {
+        runCatching { launcher.launch(item.name.filename()+"."+format.extension) }.onFailure {
             if(hub.studioExport===request) hub.studioExport=null
             hub.problem="Android couldn’t open the file picker. Check that the Files app is enabled."
         }
@@ -158,9 +129,13 @@ private enum class Naming(val title:String) {
                 Tile(deleting.iconForCard())
                 Text(deleting.name,fontWeight=FontWeight.SemiBold)
             }
-            Copy("This removes the simulation and its saved versions from this phone. Photos and camera copies stay unchanged.")
+            Copy("The film and its saved versions will be deleted from this phone. Photos stay unchanged.")
+            if(hub.filmOnCamera(deleting)) Copy(
+                (if(hub.canWriteCard) "Sync to remove it from the camera too." else "Export and copy your settings to remove it from the camera too.")+
+                    " To keep it on this phone, cancel and turn off its camera switch instead.")
+            else if(hub.filmSelected(deleting)) Copy("This film will also be removed from the next camera sync.")
         }},
-        confirmButton={TextButton(onClick={
+        confirmButton={TextButton(enabled=canExport && (!hub.filmOnCamera(deleting) || hub.canChooseFilms),onClick={
             val films=hub.library
             if(films.singleOrNull { it.id==deleting.id }==deleting) {
                 val index=films.indexOf(deleting)
@@ -173,8 +148,8 @@ private enum class Naming(val title:String) {
         }) { Text("Delete",color=MaterialTheme.colorScheme.error) }},
         dismissButton={TextButton(onClick={deletingId=null}) { Text("Cancel") }})
 
-    fun name(action:Naming) {
-        editingId=if(action==Naming.NEW) null else sim?.id
+    fun name(action:Naming,film:Simulation?=sim) {
+        editingId=if(action==Naming.NEW) null else film?.id
         naming=action
     }
     val action=naming
@@ -184,7 +159,7 @@ private enum class Naming(val title:String) {
         else {
             var input by rememberSaveable {
                 val initial=source?.name.orEmpty()
-                mutableStateOf(if(action==Naming.DUPLICATE) initial.take(35).dropLastWhile { it.isHighSurrogate() }+" copy" else initial)
+                mutableStateOf(if(action==Naming.DUPLICATE) duplicateFilmName(initial,hub.library) else initial)
             }
             val generated=remember(source) { source?.let(FilmIcon::styleOf) }
             var style by rememberSaveable { mutableIntStateOf(generated ?: Random.nextInt(FilmIcon.count)) }
@@ -224,11 +199,14 @@ private enum class Naming(val title:String) {
                         if(custom==null) GlyphButton(Mark.Refresh,"Change icon colours") { style=(style+1)%FilmIcon.count }
                     }
                 }
-            },confirmButton={Button(enabled=valid,onClick={
+            },confirmButton={Button(enabled=valid && canExport,onClick={
+                val selected=hub.active
                 if(action==Naming.NEW) hub.save(draft)
                 else if(source!=null && source in hub.library)
                     hub.save(source.copy(name=label,icon=icon),duplicate=action==Naming.DUPLICATE)
-                detail=""
+                // Editing another row should keep the active film and its undo history.
+                if(action==Naming.RENAME && detail=="library") hub.active=selected
+                else detail=""
                 naming=null
             }) { Text("Save") }},dismissButton={TextButton(onClick={naming=null}) { Text("Cancel") }})
         }
@@ -268,48 +246,21 @@ private enum class Naming(val title:String) {
             if(frame!=null && sim!=null) {
                 LineAction(Mark.Photos,"Contact sheet","Try every film on this photo") { detail="sheet" }
             }
-            val c=hub.card?.takeIf { it.installed }
-            val camera=c?.config?.films
+            val connected=hub.card?.takeIf { it.installed }?.config!=null
             Panel {
-                Title("On this phone")
+                FilmLibrary(hub.library,sim?.id,if(connected) hub.filmSelection else null,
+                    canChoose=hub.canChooseFilms,changed=hub.filmsChanged,canExport=canExport,
+                    manual=!hub.canWriteCard,
+                    open={ hub.active=it.id;detail="" },
+                    toggle={ film,enabled -> hub.toggleFilm(film,enabled) },
+                    move={ film,delta -> hub.moveFilm(film,delta) },
+                    edit={ name(Naming.RENAME,it) },
+                    duplicate={ name(Naming.DUPLICATE,it) },
+                    export={ film,format -> export(film,format) },
+                    remove={ deletingId=it.id })
                 if(hub.library.isEmpty()) TextButton(onClick=hub::restoreExample) { Text("Restore Try-X 400") }
-                for(f in hub.library) key(f.id) {
-                    SimulationRow(f,canExport,{hub.active=f.id;detail=""},{export(f)},
-                        current=f.id==sim?.id,location=camera?.let { list ->
-                            when {
-                                list.cameraCopy(f)!=null -> "Also on camera"
-                                list.any { it.cardId==f.cardId } -> "Different on camera"
-                                else -> "Phone only"
-                            }
-                        },remove={deletingId=f.id})
-                }
             }
-            if(c!=null && camera!=null) {
-                Panel {
-                    val phone=hub.library
-                    val missing=camera.count { phone.cameraCopy(it)==null }
-                    var expanded by rememberSaveable(hub.galleryRevision) { mutableStateOf(missing>0) }
-                    if(camera.isEmpty()) Title("On camera · 0 / 16")
-                    else LineAction(Mark.Camera,"On camera · ${camera.size} / 16",
-                        if(expanded) "Hide camera copies" else "View or remove camera copies") { expanded=!expanded }
-                    if(missing>0) LineAction(Mark.Copy,"Save $missing to this phone","Keep both versions if they differ") {
-                        hub.importSimulations(c,manual=true)
-                    }
-                    SyncButton(hub) { writable,remove ->
-                        if(expanded) CameraLibrary(c,phone,open={ item,duplicate ->
-                            if(hub.card===c && hub.library===phone) {
-                                if(item in phone) hub.active=item.id else hub.save(item,duplicate)
-                                detail=""
-                            }
-                        }) { pick ->
-                            for(f in camera) SimulationRow(f,canExport,{pick(f)},{export(f)},
-                                onCamera=true,canRemove=writable,remove={remove(f.cardId)})
-                        }
-                        Copy("Choose which simulations to send and the order they appear on the camera.")
-                    }
-                }
-                Filters(hub)
-            }
+            if(connected) Filters(hub)
         }
         return
     }
@@ -342,8 +293,6 @@ private enum class Naming(val title:String) {
             if(index>=0 && source===hub.frame) frames.getOrNull(index+direction)?.let { hub.selectFrame(it) }
         }
     }
-    var reviewing by remember(frames,sim,frame) { mutableStateOf(false) }
-    if(reviewing && frame!=null) DevelopPhotos(hub,frames,frame,sim) { reviewing=false }
     var draft by remember(sim.id,sim.values,frame) { mutableStateOf<List<Int>?>(null) }
     val live=rememberUpdatedState(draft ?: sim.values)
     val current by key(frame,sim.id) {
@@ -361,73 +310,34 @@ private enum class Naming(val title:String) {
     }
     var compare by remember(frame,reference) { mutableStateOf(false) }
     val chooseSource:@Composable ()->Unit = {
-        val onCard=hub.card
-        val latest=onCard?.media?.filter { it.type==MediaType.RAW }
-            ?.maxWithOrNull(compareBy({ it.modified },{ it.key }))
-        val local=hub.phone.firstOrNull { it.type==MediaType.RAW && hub.isNsfw(it)==false }
         Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp)) {
             val ready=hub.busy==null
             if(protection==true && !revealed) {
                 Action("Tap to reveal · NSFW",Mark.Photos,ready,Gold) { revealed=true; detail="" }
             } else if(protection==null) Copy("Can’t check this RAW file’s privacy.")
             Title("Preview source")
-            Copy("Charmera RAW files")
-            Action("Choose RAW file",Mark.Upload,ready,Gold) {
-                // Providers often label R10 and RF16 as binary data. Raw.decode
-                // checks the file contents even if a provider ignores the filter.
-                runCatching { rawInput.launch(rawTypes) }
-                    .onFailure { hub.problem="Android couldn’t open the file picker. Check that the Files app is enabled." }
-            }
-            TextButton(enabled=ready,onClick={
-                runCatching { several.launch(rawTypes) }
-                    .onFailure { hub.problem="Android couldn’t open the file picker. Check that the Files app is enabled." }
-            }) { Text("Choose several · up to $STUDIO_LIMIT",color=Gold) }
-            if(latest!=null) TextButton(enabled=ready,onClick={hub.openRaw(onCard,latest){detail=""}}) {
-                Text("Camera RAW · ${latest.name}",color=Gold)
-            }
-            if(local!=null) TextButton(enabled=ready,onClick={hub.preview(local){detail=""}}) {
-                Text("Phone RAW · ${local.file.name}",color=Gold)
-            }
-            TextButton(onClick={detail="help"}) {Text("How to shoot RAW",color=Paper)}
+            Action("Choose RAW photos",Mark.Photos,ready,Gold) { detail="source" }
+            TextButton(onClick={detail="help"}) { Text("How to shoot RAW",color=Paper) }
         }
     }
-    if(detail=="source" || detail=="help") Dialog(onDismissRequest={detail=""}) {
-        Panel(Modifier.verticalScroll(rememberScrollState()),background=Ink) {
-            if(detail=="source") {
-                if(frame!=null) {
-                    Copy("${frame.name} · ${frame.width} × ${frame.width*3/4}")
-                    HorizontalDivider(color=Paper.copy(.25f))
-                }
-                chooseSource()
-            } else {
+    if(detail=="help" || detail=="sourceHelp") {
+        val dismiss={detail=if(detail=="sourceHelp") "source" else ""}
+        Dialog(onDismissRequest=dismiss) {
+            Panel(Modifier.verticalScroll(rememberScrollState()),background=Ink) {
                 Title("Take a RAW photo")
                 Copy("The original camera software saves JPEGs only. RAW capture needs a compatible camera running Hackmera.")
                 Copy(if(hub.card?.software?.version?.let { HybridKit.stampMenu(it) }!=false)
                     "In Photo, hold Up. Use the arrows to find Photo Format, tap Play for RAW + JPG, then press the shutter to close."
                     else "In Photo, hold Up. Tap Play to find Photo Format, use the arrows for RAW + JPG, then press the shutter to save.")
-                Copy("Return to Photo, take a picture and wait for it to save. Connect the camera and choose a RAW file in the card’s RAW folder.")
-                TextButton(onClick={detail=if(frame==null) "" else "source"}){ Text("Got it",color=Gold) }
+                Copy("Take a photo and wait for it to save. Connect your camera to see the photo here. Imported RAW photos also work offline.")
+                TextButton(onClick=dismiss) { Text("Got it",color=Gold) }
             }
         }
     }
-    val shot=frame?.capture
-    if(detail=="recorded" && shot?.values!=null) AlertDialog(
-        onDismissRequest={detail=""},
-        title={Title("Captured with ${shot.name}")},
-        text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                Copy("Use the film settings saved in this RAW file. If there’s no matching simulation on your phone, a new one will be added.")
-                if(shot.legacy) Copy("This older recipe will use the current grain effect.")
-            }
-        },
-        confirmButton={TextButton(onClick={
-            val recorded=shot.recordedSimulation(hub.library,hub.card?.config?.films.orEmpty())
-            if(recorded!=null) {
-                if(hub.library.any { it.id==recorded.id }) hub.active=recorded.id else hub.save(recorded)
-            }
-            detail=""
-        }) { Text("Use recipe") }},
-        dismissButton={TextButton(onClick={detail=""}) { Text("Cancel") }})
+    if(detail=="source" || detail=="sourceHelp") {
+        RawPicker(hub,hub.phone,help={detail="sourceHelp"},close={detail=""})
+        return
+    }
     val image=if(compare) original ?: current else current
     val split=reference?.let { left ->
         original?.let { SplitPreview(it,left.name,sim.name) { pinned=null } }
@@ -444,6 +354,7 @@ private enum class Naming(val title:String) {
                     Tile(sim.iconForCard())
                 }
                 Row(Modifier.weight(1f).clickable(role=Role.Button,onClickLabel="Open film simulations") {detail="library"}
+                    .semantics { contentDescription="Library";stateDescription=sim.name }
                     .heightIn(min=48.dp).padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         if(!wide) SmallLabel("Film simulations",colors.secondary)
@@ -456,23 +367,25 @@ private enum class Naming(val title:String) {
             }
         }
         val actionWidth=if(wide) controlsWidth else maxWidth
-        val saveLabel=if(frames.size>1) "Save all ${frames.size}" else "Save to phone"
         val photoActions:@Composable ()->Unit = {
             if(frame!=null) Row(
-                Modifier.horizontalScroll(rememberScrollState()).widthIn(min=actionWidth).padding(6.dp,3.dp),
+                Modifier.horizontalScroll(rememberScrollState()).widthIn(min=actionWidth).padding(4.dp,3.dp),
                 horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically
             ) {
-                if(wide) GlyphButton(Mark.Photos,"Change source"){ detail="source" }
-                else QuietButton(onClick={detail="source"},contentPadding=PaddingValues(8.dp)) {
-                    Text(if(compare)"Original" else "Change source")
+                QuietButton(onClick={detail="source"},contentPadding=PaddingValues(6.dp)) {
+                    Text("Change RAW")
                 }
-                if(shot?.values!=null) GlyphButton(Mark.Film,"Recorded simulation") { detail="recorded" }
+                GlyphButton(Mark.Film,"Compare films") { detail="sheet" }
                 GlyphButton(Mark.Rotate,"Rotate preview"){hub.rotate(frame.rotationKey,frame.partnerRotationKey)}
-                QuietButton(enabled=canExport,onClick={export(sim,StudioFormat.JPEG,frame)},contentPadding=PaddingValues(8.dp)) {
-                    Text("Save JPEG")
-                }
-                if(wide) QuietButton(enabled=canExport,onClick={reviewing=true},contentPadding=PaddingValues(8.dp)) {
-                    Text(saveLabel)
+                // A batch normally develops together. If a member has since been marked
+                // private, only the currently visible, revealed frame may be developed.
+                val chosen=if(frames.size>1 && frames.all { hub.framePrivacy(it)==false }) frames else listOf(frame)
+                Button(enabled=canExport && draft==null,onClick={
+                    if(hub.frame===frame && hub.studioSources==frames && sim in hub.library)
+                        hub.saveDeveloped(chosen,sim)
+                },shape=RoundedCornerShape(14.dp),contentPadding=PaddingValues(8.dp),
+                    modifier=Modifier.heightIn(min=46.dp)) {
+                    Text(if(chosen.size==1) "Develop" else "Develop ${chosen.size}")
                 }
             }
         }
@@ -498,7 +411,6 @@ private enum class Naming(val title:String) {
                     if(wide) header()
                     val labels=groups.keys.toMutableList().apply {
                         add(1,"Modified")
-                        if(frame!=null) add(2,"Compare")
                         add("Tools")
                         add("Versions")
                     }
@@ -506,7 +418,6 @@ private enum class Naming(val title:String) {
                         itemsIndexed(labels,key={_,label->label}) { _,label->
                             FilterChip(selected=label==tab,onClick={
                                 when(label) {
-                                    "Compare" -> detail="sheet"
                                     "Versions" -> detail="versions"
                                     else -> tab=label
                                 }
@@ -522,19 +433,7 @@ private enum class Naming(val title:String) {
                                 LineAction(Mark.Edit,"Edit icon",click=::editIcon)
                                 LineAction(Mark.Edit,"Rename simulation"){name(Naming.RENAME)}
                                 LineAction(Mark.Copy,"Duplicate simulation"){name(Naming.DUPLICATE)}
-                                if(besidePhoto) LineAction(Mark.Film,"Library") { detail="library" }
-                                if(besidePhoto) QuietButton(enabled=canExport,onClick={export(sim)}) {
-                                    Glyph(Mark.Save)
-                                    Spacer(Modifier.width(10.dp))
-                                    Text("Export PNG")
-                                }
-                                QuietButton(enabled=canExport,onClick={export(sim,StudioFormat.JSON)}) {
-                                    Glyph(Mark.Save)
-                                    Spacer(Modifier.width(10.dp))
-                                    Text("Back up as JSON")
-                                }
                                 LineAction(Mark.Refresh,"Reset all adjustments"){set(neutral)}
-                                LineAction(Mark.Trash,"Delete simulation"){deletingId=sim.id}
                                 if(image!=null) Histogram(image) { hex ->
                                     runCatching {
                                         val clipboard=checkNotNull(context.getSystemService(ClipboardManager::class.java))
@@ -556,14 +455,6 @@ private enum class Naming(val title:String) {
                         }
                     }
                     if(besidePhoto) photoActions()
-                    else Row(Modifier.padding(horizontal=12.dp,vertical=5.dp)) {
-                        Box(Modifier.weight(1f)){Action("Export PNG",Mark.Save,canExport,Ink){export(sim)}}
-                        Spacer(Modifier.width(10.dp))
-                        Box(Modifier.weight(1f)) {
-                            if(frame!=null) Action(saveLabel,Mark.Save,canExport,Gold) { reviewing=true }
-                            else Action("Library",Mark.Film,fill=Gold) { detail="library" }
-                        }
-                    }
                 }
             }
             if(wide) Row(Modifier.fillMaxSize()) {
@@ -572,49 +463,6 @@ private enum class Naming(val title:String) {
             }
             else Column { Box(Modifier.weight(.445f)){preview()};Box(Modifier.weight(.555f)){panel()} }
         }
-    }
-}
-
-@Composable private fun DevelopPhotos(hub:Hub,frames:List<Frame>,current:Frame,simulation:Simulation,close:()->Unit) {
-    var all by remember { mutableStateOf(true) }
-    val chosen=if(all) frames else listOf(current)
-    val privacy=chosen.map { hub.framePrivacy(it) }
-    val hidden=chosen.size>1 && true in privacy
-    val ready=hub.busy==null && hub.studioExport==null && chosen.isNotEmpty() && null !in privacy && !hidden
-    AlertDialog(onDismissRequest=close,title={ Title("Save to phone") },
-        text={ Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(frames.size>1) Options(listOf("All ${frames.size}","This photo"),if(all)0 else 1) { all=it==0 }
-            val label=if(chosen.size==1) "one JPEG" else "${chosen.size} JPEGs"
-            Copy("Develop $label with ${simulation.name} in Gallery → Phone. The RAW originals stay unchanged.")
-            if(null in privacy) Copy("Can’t check the privacy of every selected photo.")
-            else if(hidden) Copy("Open marked photos individually. Choose This photo to save just the current one.")
-            else if(true in privacy) Copy("The new JPEG will also be marked NSFW.")
-        } },
-        confirmButton={ TextButton(enabled=ready,onClick={
-            if(hub.frame===current && hub.studioSources==frames && simulation in hub.library) {
-                hub.saveDeveloped(chosen,simulation)
-            }
-            close()
-        }) { Text("Save") } },
-        dismissButton={ TextButton(onClick=close) { Text("Cancel") } })
-}
-
-@Composable internal fun SimulationRow(f:Simulation, canExport:Boolean, open:()->Unit, export:()->Unit,
-    current:Boolean=false,onCamera:Boolean=false,canRemove:Boolean=true,location:String?=null,remove:()->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).clickable(onClick=open).semantics { selected=current },
-            verticalAlignment=Alignment.CenterVertically) {
-            Tile(f.iconForCard())
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(f.name,fontWeight=if(current) FontWeight.Bold else FontWeight.Normal,
-                    maxLines=3,overflow=TextOverflow.Ellipsis)
-                if(location!=null) Text(location,style=MaterialTheme.typography.bodySmall,
-                    color=MaterialTheme.colorScheme.onSurface.copy(alpha=.78f))
-            }
-        }
-        GlyphButton(Mark.Save,"Export "+f.name,canExport,export)
-        GlyphButton(Mark.Trash,if(onCamera) "Remove ${f.name} from camera" else "Delete ${f.name}",canRemove,remove)
     }
 }
 
@@ -649,7 +497,7 @@ private enum class Naming(val title:String) {
             value=withContext(Dispatchers.Default) { samplePhoto(bitmap) }
         }
     }
-    SmallLabel("Tap a colour to copy")
+    SmallLabel("Dominant colours – tap to copy")
     val colors=MaterialTheme.colorScheme
     val colours=sample?.colours.orEmpty()
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical=10.dp).heightIn(min=48.dp)) {

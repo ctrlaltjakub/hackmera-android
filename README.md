@@ -2,7 +2,7 @@
 
 A native, offline-first camera library, film simulation editor and card manager for the Charmera. Independent of Kodak, RETO and Generalplus.
 
-**Android preview 0.1.0-alpha08.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
+**Android preview 0.1.0-alpha10.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
 
 **First installation can permanently disable the camera.** First installation on an untouched factory camera remains untested. A Fairphone 6 restored Kodak v008 on one previously modified camera in a supervised test. The live previews in Photo and Video both worked after restart. We then reinstalled Hackmera on that same camera and confirmed live Photo. We also tested card updates and Remote through 0.3.14-dev on that camera. Read the [installation risks and recovery limits](docs/ORIGINAL.md#experimental-first-installation) before preparing a card.
 
@@ -18,7 +18,9 @@ A native, offline-first camera library, film simulation editor and card manager 
 
 Connect the camera with its card inside. Choose its drive in Android’s folder picker and grant USB access when prompted. The **Camera** tab shows the running version when available, media counts and free space. Tap the book to browse the illustrated **Camera guide**. Open **Camera details** for hardware checks or to forget a saved drive. For clock sync or instructions for setting the clock manually, go to **Settings → Date and time**.
 
-In **Gallery**, switch between **Camera** and **Phone**. The newest day appears first. Tap the sort arrow to reverse the order. When several dates are available, use the calendar to choose a year, month or day. Start with **From** or **To**. The other end follows until you edit it. A range includes both ends. **Date unknown** finds undated files. Combine the date with a media type and filename search. Photos can move to a different day as the gallery finishes reading capture times.
+**Gallery** shows one timeline, newest first. Identical originals on both devices appear once with a check mark. A camera icon means the file is still on the camera only. Files saved only on your phone have no location badge. Tap the sort arrow to reverse the order.
+
+Open the calendar to filter by date. Both dates start on today in your phone’s date format. Tap the day, month or year to edit just that part. You can also select a whole month or year. Start with **From** or **To**. The other end follows until you edit it. A range includes both ends. **Date unknown** finds undated files. Combine the date with a media type and filename search. Photos can move to a different day as the gallery finishes reading capture times.
 
 A verified JPEG and RAW pair shares a thumbnail. Pinch the grid to change its density. Drag the month handle through a long timeline, or filter by favourite, camera, filter or simulation. A star stays with the verified shot as you swipe. Swipe down to close a photo at its normal size.
 
@@ -26,24 +28,23 @@ A verified JPEG and RAW pair shares a thumbnail. Pinch the grid to change its de
 
 Tap **Select** or hold a thumbnail to choose files. **Import** saves private phone copies. **Copy to camera** returns eligible originals to a writable card without replacing a different shot. A verified JPEG and RAW pair travels together even when a filter hides one of the files. Check the transfer count before starting.
 
-If Hackmera automatically moved a RAW to your phone and left its JPEG on the card, you can copy the RAW back. Turn off **Settings → When connected → Move RAWs to this phone** to keep it on the card after reconnecting. In **Gallery → Phone**, select the RAW and choose **Copy to camera**. Hackmera checks the original pair and leaves the JPEG and its capture settings unchanged.
+If Hackmera automatically moved a RAW to your phone and left its JPEG on the card, you can copy the RAW back. Turn off **Settings → When connected → Move RAWs to this phone** to keep it on the card after reconnecting. In **Gallery**, select the RAW and choose **Copy to camera**. Hackmera checks the original pair and leaves the JPEG and its capture settings unchanged.
 
 Swipe to browse. Double-tap or pinch to zoom, then drag to pan. Tap a photo to toggle full screen. In landscape, details sit beside the image when space allows. **File details** shows exposure information and recorded settings when available. **Recorded adjustments** shows changes from the defaults at capture time. Rotating a photo also rotates its verified partner in Hackmera. **Save original**, card backups and copies back to the camera leave the image bytes unchanged.
 
 ### Automatic sync
 
-First give Android access to the camera drive. Open **Settings → When connected** to choose what happens on connection. Only film simulation import is on by default.
+First give Android access to the camera drive. Open **Settings → When connected** to choose what happens on connection. Films from a supported Hackmera camera are always added to your phone. The following options are off by default.
 
 - **Auto-sync gallery** copies new originals into the private phone library. With RAW moves off, everything stays on the camera.
 - **Move RAWs to this phone** applies to all eligible RAWs on each connection, including photos you already imported. It works even when gallery sync is off. Open Hackmera before connecting the camera. Allow USB access. The app must see the camera drive arrive and confirm a supported Hackmera startup over USB. Ambiguous drives or a phone’s other removable SD card can prevent automatic moves. Hackmera reads the RAW, verifies that the private phone copy opens and matches every byte, then removes only that RAW from the camera card. Wait until the operation finishes before unplugging. A previously deleted phone RAW is skipped. JPEGs, videos and photo records stay on the card. Only use this option if you accept that **the phone may have the only remaining RAW**. Back up files you want to keep before uninstalling or clearing app data.
 - **Auto-sync date and time** sets the clock on supported cameras with a verified live connection.
-- **Auto-import film simulations** keeps new camera versions on this phone. It retains your edits and skips copies you already saved or deliberately deleted. To bring one back, expand **On camera** in the simulation library and tap the simulation. You can also save all missing copies together.
 
-Settings and simulation edits have a separate review. Tap the count above any tab to see what changed. In **Review & sync**, existing camera simulations stay selected. Switch on the ones you want to send, arrange their order and review any replacements before saving. Phone-only simulations, camera software and developed JPEGs are never sent automatically.
+Open **Films** and tap the current film name. Each switch chooses whether that film belongs on the connected camera. The count shows how many of the 16 slots you’ve selected. Turn a switch off to keep that film only on the phone. Use **⋮** to change its position, export it or delete it.
 
-When you remove a camera simulation from the library, **Include settings edits** starts off. This lets you keep other edits on this phone. In a combined review you can also turn it off before saving the selected simulations.
+Changes to selected films and camera settings appear in one yellow bar. Tap **Sync to camera** once. Leave the camera connected until verification finishes, then restart it to use the changes. Edits to phone-only films stay on the phone.
 
-If Android can read a supported Hackmera card but cannot write to it, look for **Settings → Review & export**. Save the ZIP to the phone. On a computer, extract it, keep a copy of the old `HACKMERA.DAT` and replace only that file beside DCIM. Wait for copying to finish. Restart and reconnect the camera, then choose **Settings → Check copy**. This compares the exact file and checks whether the camera reported loading it. The ZIP contains settings and your chosen simulations only.
+If Android can read a supported Hackmera card but cannot write to it, look for **Settings → Export settings ZIP**. Save the ZIP to the phone. On a computer, extract it, keep a copy of the old `HACKMERA.DAT` and replace only that file beside DCIM. Wait for copying to finish. Restart and reconnect the camera, then choose **Settings → Check copy**. This compares the exact file and checks whether the camera reported loading it. The ZIP contains settings and your chosen simulations only.
 
 ### Try the camera screens
 
@@ -51,19 +52,21 @@ At the bottom of **Settings**, expand **Developer settings** and choose **Simula
 
 ### Deleting photos and videos
 
-Open a shot or hold a thumbnail to select several. **Delete RAW only** keeps the JPEG and its capture settings. The regular bin includes verified JPEG and RAW partners. Review the filenames and location before confirming.
+Open a shot or hold a thumbnail to select several. **Delete RAW only** keeps the JPEG and its capture settings. The regular bin includes verified JPEG and RAW partners. When matching originals exist in both places, choose **Phone only**, **Camera only** or **Both**. Check the files listed under each location before confirming.
 
 - **Camera** permanently deletes the selected originals from the card.
-- **Phone** moves private copies to **Gallery → Phone → Recently deleted**. Restore them within 30 days or permanently remove them sooner to reclaim space. Expired entries are cleared on app startup. Uninstalling or clearing app data also removes the recovery folder.
-- Shared Android gallery copies and backups stay intact. Automatic sync skips private copies you deleted. Restore a deleted phone photo to resume automatic import for it.
+- **Phone** moves private copies to **Gallery → Recently deleted**. Restore them within 30 days or permanently remove them sooner to reclaim space. Expired entries are cleared on app startup. Uninstalling or clearing app data also removes the recovery folder.
+- With camera roll sync on, deleting from the phone also removes the matching synced copy. Deleting only from the camera leaves phone copies intact. Backups stay intact. Automatic sync skips private copies you deleted. Restore a deleted phone photo to resume automatic import for it.
 
 On the camera, deletion is available for numbered media on a removable card opened at its top level. Internal photos, unrecognized paths, read-only folders and cards awaiting a software change are protected.
 
-### Phone gallery and Google Photos
+### Phone gallery
 
-Imports are private by default. On Android 10 or later, open a file in **Gallery → Phone** and tap **Show in phone gallery**. Hackmera shares a copy and asks Android to open it. To share future imports from the camera, enable **Settings → Show imports in Google Photos**. On Android 8 and 9, use **Save gallery copy** and choose Pictures or Movies.
+On Android 10 or later, **Settings → Sync to camera roll** adds existing and new JPEGs and videos from Hackmera’s phone library to **DCIM/Camera**. Developed JPEGs are included. RAW files stay in Hackmera. Existing RAW exports stay where they are. If you previously enabled sharing for new imports only, tap **Sync existing photos and videos** to include the rest.
 
-Shared JPEG copies include the saved rotation. Sharing a different rotation creates another copy. RAW files and videos keep their original bytes. Use **Save original** to export other RAW formats. Other apps with permission can read shared copies. Google Photos controls cloud backup. Turning off sharing leaves existing copies in place.
+Sync runs from Hackmera to Android. Rotate, develop, delete or restore a photo in Hackmera to update its camera roll copy. Hackmera verifies ownership and file contents before changing an existing copy. A moved or edited file may need your attention. Turning off sync leaves existing copies in place. Your gallery app controls its own online backups.
+
+With sync off, use **Show in phone gallery** to share a single copy. On Android 8 and 9, use **Save gallery copy** and choose Pictures or Movies.
 
 ### Sensitive photos
 
@@ -77,17 +80,17 @@ Sharing marked photos to the phone gallery is blocked unless you enable **Settin
 
 ## Film simulations and backups
 
-In **Simulations**, tap the film name at the top to open your library. Choose **New** and type a name to preview a film cartridge with its initial. Cycle the colours or choose **Edit icon** to draw your own. **Save icon** returns to the draft. Tap **Save** to keep the film. Under **On this phone**, the bin removes only the phone copy after confirmation. Under **On camera**, the bin opens **Review & sync** with that camera copy deselected. Review any pending settings changes and tap **Save to camera** to confirm.
+In **Films**, tap the film name at the top to open your library. Choose **New** and type a name to preview a film cartridge with its initial. Cycle the colours or choose **Edit icon** to draw your own. **Save icon** returns to the draft. Tap **Save** to keep the film. Use **⋮ → Edit name and icon** to change an existing film or **Duplicate** to start a separate copy with the same adjustments.
 
-Choose a Charmera RAW file. You can also design and share a simulation without opening a photo. When a JPEG has a verified partner, tap **RAW** on the photo first, then **Open in film simulations**. A JPEG shows the settings recorded at capture, but only RAW files can be developed with a simulation.
+Tap **Choose RAW photos** to see a timeline of RAW photos from both locations. A verified match appears once, labelled **Both**. Photos on the phone are available offline. You can also design and share a film without a photo. When a JPEG has a verified partner, tap **RAW** on the photo first, then **Open in film simulations**. Only RAW photos can be developed with a simulation. Hackmera selects the recorded film when it finds a match in your library. If it can’t identify the film, your current selection stays active.
 
-Tap any adjustment value to enter an exact number or change it by one step. Apply makes a single change that you can undo. If a camera simulation differs from your edited phone version, choose the phone version or keep the camera copy separately.
+Tap an adjustment value to enter an exact number or change it by one step. Apply makes a single change that you can undo.
 
-Select up to 12 RAW photos in Gallery or tap **Choose several** in Simulations. Swipe through them while adjusting the same look. **Contact sheet** shows one image developed with different simulations. **Compare** lets you drag a divider across the previews. **Modified** shows changes from defaults. **Versions** keeps earlier adjustments on this phone.
+Select up to 12 RAW photos in Gallery or tap **Select** in the RAW picker. Swipe through them while adjusting the same look. Hackmera uses the first photo to match the film. Tap the film icon next to **Change RAW** to compare looks on a contact sheet. Use **Compare** on a preview to drag a divider between it and your current film. **Modified** shows changes from defaults. **Versions** keeps earlier adjustments on this phone.
 
-**Save to phone** keeps developed JPEGs in Hackmera’s private gallery. It applies the rotation and records the simulation in each JPEG. **Copy to camera** assigns each developed copy a free photo number, leaving the camera originals untouched. Hackmera’s viewing rotations follow matching originals on this phone. They do not change the orientation stored in the camera’s original file.
+Tap **Develop** once to keep a JPEG in Hackmera’s gallery. For a batch, the button shows how many photos it will develop. Each JPEG includes the rotation and film simulation. The RAW originals stay unchanged. **Copy to camera** assigns each developed copy a free photo number, leaving the camera originals untouched. Hackmera’s viewing rotations follow matching originals on this phone. They do not change the orientation stored in the camera’s original file.
 
-Use **Save JPEG** to develop the selected preview. To share one simulation, export a PNG with its icon and settings. For a text copy, open **Tools → Back up as JSON**. Keep the destination available until Hackmera reads the saved file back.
+To share one film, open its **⋮** menu and choose **Export PNG** for an image with its icon and settings or **Back up as JSON** for a text copy. Keep the destination available until Hackmera reads the saved file back.
 
 **Camera → Saved backups** shows the newest three backups first. Tap **Show all** for older copies. Use the trash icon to remove one private ZIP. This leaves the camera, imported photos, exported copies and hardware check records alone.
 
@@ -99,7 +102,7 @@ Only the **SP140A sensor and 0x9109 display** are supported. Standard USB cannot
 
 The APK (Android installation file) contains no Kodak firmware. See [getting the original software](docs/ORIGINAL.md#where-the-original-comes-from) for local import and the optional community download. If the app reports [a possible modification](docs/ORIGINAL.md#when-hackmera-finds-another-modification), keep the camera connected and review the warning before restarting. A clean card cannot prove that the camera runs original software.
 
-**Startup sound** plays at the usual time by default. On first installation you can [allow muting it](docs/ORIGINAL.md#startup-sound) in Settings. That choice uses the original chime after the card loads. An existing installation keeps its timing.
+**Startup sound** is fixed. Settings can still change the shutdown, shutter, button and system sounds.
 
 The app includes the experimental 0.3.14-dev card module. On supported FAT32 cards, the camera keeps two maps of where files are stored. The module checks changes to the first map before copying them to the second. This cannot repair old differences or protect against power loss. Keep a separate backup.
 

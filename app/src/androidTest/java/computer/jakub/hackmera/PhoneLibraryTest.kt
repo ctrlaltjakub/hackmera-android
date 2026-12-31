@@ -10,6 +10,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.test.platform.app.InstrumentationRegistry
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.film.Simulation
+import computer.jakub.hackmera.film.checksum
+import computer.jakub.hackmera.film.hex8
 import computer.jakub.hackmera.media.*
 import computer.jakub.hackmera.ui.Hackmera
 import org.junit.*
@@ -66,6 +68,52 @@ class PhoneLibraryTest {
             override fun writeNew(file:Entry,write:(OutputStream)->Unit):Unit=error("Unexpected write")
         }
         return inspect(drive,ReleaseIndex(app.assets.open("legacy.json").bufferedReader().use {it.readText()}))
+    }
+
+    // The full SettingsSync path can stage, reread and replace its file here.
+    // This fake accepts only the settings files. There is no actual drive.
+    private inner class FilmCard(films:List<Simulation>):Drive {
+        override val id="film-fixture"
+        override val canWrite=true
+        private val index=ReleaseIndex(app.assets.open("legacy.json").bufferedReader().use { it.readText() })
+        private val files=linkedMapOf<String,ByteArray>()
+        val writing=CountDownLatch(1)
+        val resume=CountDownLatch(1)
+        init {
+            val data=CardFormat(films,Preferences(),BuildFamily.EARLY).encode()
+            files["HACKMERA.DAT"]=data
+            files["HMLINK.ID"]="Hackmera 12345678-9abc-4def-89ab-cdef12345678".toByteArray()
+            files["HACK.BIN"]=app.assets.open("hybrid/v008.arm").use { it.readBytes() }
+            files["HACKLOG.TXT"]=("Hackmera ${HybridKit.VERSION} v008 at 00100100\r\n"+
+                "Applied config ${checksum(data,8).hex8()}.\r\nReady. Films ${films.size}. RAW support 1.\r\n").toByteArray()
+        }
+        fun read()=inspect(this,index).also { check(it.installed && it.writable) { it.problem.orEmpty() } }
+        private fun entry(name:String)=Entry(name,name,files.getValue(name).size.toLong(),1)
+        override fun children(folder:Entry?)=if(folder!=null) emptyList() else
+            listOf(Entry("DCIM","DCIM",0,0,true))+files.keys.map(::entry)
+        override fun open(file:Entry)=files.getValue(file.name).inputStream()
+        override fun create(folder:Entry?,name:String,directory:Boolean):Entry {
+            check(folder==null && !directory && name=="HMPEND.TMP" && name !in files)
+            files[name]=byteArrayOf()
+            return entry(name)
+        }
+        override fun writeNew(file:Entry,write:(OutputStream)->Unit) {
+            check(file.name=="HMPEND.TMP" && files.getValue(file.name).isEmpty())
+            writing.countDown()
+            check(resume.await(20,TimeUnit.SECONDS))
+            val bytes=ByteArrayOutputStream()
+            write(bytes)
+            files[file.name]=bytes.toByteArray()
+        }
+        override fun rename(file:Entry,name:String):Entry {
+            check(name !in files && (file.name to name) in listOf(
+                "HACKMERA.DAT" to "HMPREV.TMP","HMPEND.TMP" to "HACKMERA.DAT","HMPREV.TMP" to "HACKMERA.DAT"))
+            files[name]=checkNotNull(files.remove(file.name))
+            return entry(name)
+        }
+        override fun delete(file:Entry) {
+            check(file.name=="HMPREV.TMP" && files.remove(file.name)!=null)
+        }
     }
 
     // Exercise the post-scan UI with synthetic IDs only. Never grant USB access.
@@ -134,6 +182,10 @@ class PhoneLibraryTest {
         test.onNodeWithText("Backup in use").assertIsDisplayed()
         check(pending.delete())
         test.runOnIdle { hub.setVisibility(!hub.galleryPublic) }
+        // Showing prior imports now runs in the background. A running task
+        // legitimately locks backups, so check the dialog after it finishes.
+        test.waitUntil(10000) { hub.busy==null }
+        test.runOnIdle { assertNull(hub.backupLock(hub.backups.single { it.software })) }
         test.onNodeWithText("Remove backup").assertDoesNotExist()
         test.onNodeWithText("Close").performClick()
         remove.performScrollTo().performClick()
@@ -159,7 +211,8 @@ class PhoneLibraryTest {
         assertFalse(hub.automaticRawMove)
     }
 
-    @Test fun inboundSimulationsDefaultOnAndNeverQueueOutgoingChanges() {
+    @Test fun cameraFilmsAlwaysImportOnceEvenIfAutoImportWasDisabledInAnOlderApp() {
+        app.getSharedPreferences("workshop",Context.MODE_PRIVATE).edit().putBoolean("automaticSimulations",false).apply()
         start()
         val first=Simulation("Dusk")
         val second=Simulation("Dawn")
@@ -168,61 +221,132 @@ class PhoneLibraryTest {
             config=CardFormat(items.toList(),Preferences(),BuildFamily.EARLY),
             software=Software(BuildFamily.EARLY,HybridKit.VERSION,true))
         show(withFilms(first))
+        show(withFilms(first,second))
+        show(withFilms(first,second))
         test.runOnIdle {
-            assertEquals(first,hub.library.last())
-            assertTrue(hub.changedLooks.isEmpty())
-            hub.remove(first)
+            assertEquals(listOf(Simulation.example(),first,second),hub.library)
+            assertFalse(hub.filmsChanged)
+            assertFalse(hub.canChooseFilms)
+            assertTrue(hub.filmSelected(first))
+            assertTrue(hub.filmSelected(second))
         }
-        show(withFilms(first))
-        test.runOnIdle { assertFalse(first in hub.library) }
         test.onNodeWithText("Settings").performClick()
-        val sync=test.onNodeWithText("Auto-import film simulations")
-        sync.performScrollTo().assertIsOn().performClick()
-        val single=Simulation("Manual")
-        show(withFilms(first,second,single))
-        test.runOnIdle {
-            assertFalse(second in hub.library)
-            hub.save(single)
-            hub.remove(single)
-        }
-        sync.performScrollTo().assertIsOff().performClick()
-        test.runOnIdle {
-            assertEquals(second,hub.library.last())
-            assertFalse(first in hub.library)
-            assertFalse(single in hub.library)
-            assertTrue(hub.changedLooks.isEmpty())
-            hub.save(second,duplicate=true)
-            assertTrue(hub.changedLooks.isEmpty())
-        }
+        test.onNodeWithText("Auto-import film simulations").assertDoesNotExist()
+        test.onNodeWithText("Films").performClick()
+        test.onNodeWithContentDescription("Library").performClick()
+        test.onNodeWithText("2 / 16 on camera").assertExists()
+        test.onNodeWithContentDescription("Use Dusk on camera").assertIsOn().assertIsNotEnabled()
+        test.onNodeWithText("Sync to camera").assertDoesNotExist()
     }
 
     @Test fun attachedStockCardAndChangedSimulationCountAreDistinct() {
         start()
-        val stock=card()
-        show(stock)
+        show(card())
         test.onNodeWithText("Settings").performClick()
         test.onNodeWithText("Camera drive connected").performScrollTo().assertIsDisplayed()
         test.onNodeWithText("Choose camera drive").assertDoesNotExist()
         test.onNodeWithText("Capture").assertDoesNotExist()
         val look=Simulation.example()
-        show(stock.copy(config=CardFormat(listOf(look),Preferences(),BuildFamily.EARLY),
-            software=Software(BuildFamily.EARLY,HybridKit.VERSION,true)))
+        show(FilmCard(listOf(look)).read())
         test.onNodeWithText("Capture").performScrollTo().assertIsDisplayed()
         test.runOnIdle {
+            assertEquals(listOf(look),hub.library)
             hub.save(look.copy(name="Winter"))
             hub.updateSettings(hub.settings.copy(raw=true))
+            assertTrue(hub.filmsChanged)
         }
-        for(tab in listOf("Gallery","Camera","Simulations","Settings")) {
+        for(tab in listOf("Gallery","Camera","Films","Settings")) {
             test.onNode(hasText(tab) and SemanticsMatcher.expectValue(
                 androidx.compose.ui.semantics.SemanticsProperties.Role,
                 androidx.compose.ui.semantics.Role.Tab)).performClick()
-            test.onNodeWithText("1 setting · 1 simulation").assertIsDisplayed()
+            test.onNodeWithText("Sync to camera").assertIsDisplayed()
         }
         test.runOnIdle {
             hub.save(look)
             hub.updateSettings(Preferences())
+            assertFalse(hub.filmsChanged)
         }
-        test.onNodeWithText("1 setting · 1 simulation").assertDoesNotExist()
+        test.onNodeWithText("Sync to camera").assertDoesNotExist()
+    }
+
+    @Test fun oneTapSyncWritesOnlySelectedFilmsAndPendingSettingsWithoutAReview() {
+        start()
+        val drive=FilmCard(listOf(Simulation("Dawn")))
+        show(drive.read())
+        test.onNodeWithText("Films").performClick()
+        test.onNodeWithContentDescription("Library").performClick()
+        // The camera stores uppercase names. Locally created films keep their spelling.
+        val dawn=test.onNodeWithContentDescription("Use DAWN on camera")
+        val example=test.onNodeWithContentDescription("Use Try-X 400 on camera")
+        val sync=test.onNodeWithText("Sync to camera")
+        sync.assertDoesNotExist()
+        example.assertIsOff().performScrollTo().performClick()
+        test.onNodeWithText("2 / 16 selected for camera").assertExists()
+        sync.assertIsDisplayed()
+        example.assertIsOn().performClick()
+        sync.assertDoesNotExist()
+        dawn.assertIsOn().performScrollTo().performClick()
+        example.performScrollTo().performClick()
+        test.runOnIdle { hub.updateSettings(hub.settings.copy(raw=true)) }
+        // Rescanning the same card before submission must preserve the draft.
+        show(drive.read())
+        dawn.assertIsOff()
+        example.assertIsOn()
+        test.runOnIdle {
+            assertEquals(listOf("DAWN"),hub.card!!.config!!.films.map { it.name })
+            assertTrue(hub.settings.raw)
+        }
+        try {
+            sync.assertIsDisplayed().performClick()
+            test.onNodeWithText("Review & sync").assertDoesNotExist()
+            test.onNodeWithText("Syncing… Don’t unplug the camera.").assertIsDisplayed()
+            assertTrue(drive.writing.await(5,TimeUnit.SECONDS))
+        } finally { drive.resume.countDown() }
+        test.waitUntil(10000) { hub.busy==null }
+        test.runOnIdle {
+            assertNull(hub.problem)
+            val actual=checkNotNull(drive.read().config)
+            assertTrue(actual.settings.raw)
+            assertTrue(Simulation.example().sameOnCamera(actual.films.single()))
+            assertFalse(hub.filmsChanged)
+            assertEquals(listOf("Try-X 400","DAWN"),hub.library.map { it.name })
+        }
+        test.onNodeWithText("1 / 16 on camera").assertExists()
+        sync.assertDoesNotExist()
+    }
+
+    @Test fun deleteExplainsLinkedFilmAndStagesCameraRemovalOnlyAfterConfirmation() {
+        start()
+        val drive=FilmCard(listOf(Simulation("Dawn"),Simulation("Dusk")))
+        drive.resume.countDown()
+        show(drive.read())
+        test.onNodeWithText("Films").performClick()
+        test.onNodeWithContentDescription("Library").performClick()
+        val more=test.onNodeWithContentDescription("More options for DAWN")
+        val sync=test.onNodeWithText("Sync to camera")
+        fun review() {
+            more.performScrollTo().performClick()
+            test.onNodeWithText("Delete simulation").performClick()
+            test.onNodeWithText("Sync to remove",substring=true).assertExists()
+        }
+        review()
+        test.onNodeWithText("Cancel").performClick()
+        sync.assertDoesNotExist()
+        review()
+        test.onNodeWithText("Delete").performClick()
+        more.assertDoesNotExist()
+        assertEquals(2,drive.read().config!!.films.size)
+        show(drive.read())
+        more.assertDoesNotExist()
+        test.onNodeWithText("1 / 16 selected for camera").assertExists()
+        sync.performClick()
+        test.waitUntil(10000) { hub.busy==null }
+        test.runOnIdle {
+            assertNull(hub.problem)
+            assertEquals("DUSK",drive.read().config!!.films.single().name)
+            assertFalse(hub.filmsChanged)
+        }
+        sync.assertDoesNotExist()
     }
 
     @Test fun cameraGalleryHidesImportAllAfterVerifyingEveryOriginal() {
@@ -236,7 +360,7 @@ class PhoneLibraryTest {
         test.waitUntil(10000) { hub.phone.size==1 && hub.busy==null }
         waitFor(hasText("New · 0"))
         test.onNode(batch).assertDoesNotExist()
-        test.onNodeWithContentDescription("PICT0001.JPG").assert(hasStateDescription("On phone"))
+        test.onNodeWithContentDescription("PICT0001.JPG").assert(hasStateDescription("On phone and camera"))
 
         // A pending rescan hides the button. A failed check permits manual retry.
         val release=CountDownLatch(1)

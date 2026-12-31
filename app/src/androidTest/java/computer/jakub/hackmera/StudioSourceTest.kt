@@ -19,13 +19,15 @@ import org.junit.runner.RunWith
         val hub=hub()
         // The secondary Camera shortcut is only available when disconnected.
         // The tab opens the same Studio page without changing saved drives.
-        test.onNodeWithText("Simulations").performClick()
+        test.onNodeWithText("Films").performClick()
         test.onNodeWithText("Preview source").assertIsDisplayed()
-        test.onNodeWithText("Choose RAW file").assertIsDisplayed()
-        test.onNodeWithText("Charmera RAW files").assertExists()
+        test.onNodeWithText("Choose RAW photos").assertIsDisplayed()
         test.onNodeWithText("Use sample").assertDoesNotExist()
-        test.onNodeWithText("Save JPEG").assertDoesNotExist()
-        test.onNodeWithText("Export PNG").assertIsEnabled()
+        test.onNodeWithText("Develop").assertDoesNotExist()
+        test.onNodeWithText("Export PNG").assertDoesNotExist()
+        test.onNodeWithText("Choose RAW photos").performClick()
+        test.onNodeWithText("RAW photos").assertIsDisplayed()
+        test.onNodeWithContentDescription("Back to preview").performClick()
         test.onNodeWithText("How to shoot RAW").performScrollTo().performClick()
         test.onNodeWithText("The original camera software",substring=true).assertExists()
         test.onNodeWithText("Got it").performScrollTo().performClick()
@@ -33,8 +35,8 @@ import org.junit.runner.RunWith
     }
 
     @Test fun newSimulationNeedsAVisibleCameraName() {
-        test.onNodeWithText("Simulations").performClick()
-        test.onNodeWithText("Library").performClick()
+        test.onNodeWithText("Films").performClick()
+        test.onNodeWithContentDescription("Library").performClick()
         test.onNodeWithText("New").performClick()
         val field=test.onNode(hasSetTextAction())
         field.performTextReplacement("\u0301")
@@ -45,37 +47,57 @@ import org.junit.runner.RunWith
         test.onNodeWithText("Cancel").performClick()
     }
 
-    @Test fun rawRecipeRequiresAnExplicitChoiceAndReusesLocalSettings() {
+    @Test fun openingRawAutomaticallySelectsTheRecordedFilmOnlyForMatchingSettings() {
         val hub=hub()
-        val before=test.runOnIdle {
-            val shot=Capture(12,800,"MONO",hub.library.first().values)
-            hub.useFrame(Frame(raw=ByteArray(1152000),width=shot.width,name="001.DNG",capture=shot))
-            hub.active=null
-            hub.library
-        }
-        test.onNodeWithText("Simulations").performClick()
-        val recorded=test.onNodeWithContentDescription("Recorded simulation")
-        recorded.performClick()
-        test.onNodeWithText("Captured with MONO").assertIsDisplayed()
-        test.onNodeWithText("Cancel").performClick()
-        test.runOnIdle { assertNull(hub.active) }
-        recorded.performClick()
-        test.onNodeWithText("Use recipe").performClick()
-        test.runOnIdle {
-            assertEquals(before.first().id,hub.active)
-            assertEquals(before,hub.library)
+        val other=Simulation("Second film")
+        val original=test.runOnIdle { hub.library.first() }
+        val shot=Capture(12,800,original.cameraName,original.values)
+        val frame=Frame(ByteArray(1152000),width=shot.width,name="001.DNG",capture=shot)
+        try {
+            test.runOnIdle {
+                val before=hub.library
+                hub.save(other)
+                hub.useFrame(frame)
+                assertEquals(original.id,hub.active)
+                assertEquals(before+other,hub.library)
+            }
+            test.onNodeWithText("Films").performClick()
+            test.onNodeWithText(original.name).assertExists()
+            test.onNodeWithContentDescription("Recorded simulation").assertDoesNotExist()
+            test.onNodeWithContentDescription("Compare films").assertExists()
+            test.runOnIdle {
+                val before=hub.library
+                val unmatched=shot.copy(values=neutral.toMutableList().apply { set(1,21) })
+                hub.active=other.id
+                hub.useFrame(Frame(frame.raw,shot.width,name="002.DNG",capture=unmatched))
+                assertEquals(other.id,hub.active)
+                assertEquals(before,hub.library)
+            }
+        } finally {
+            test.runOnIdle { hub.remove(other) }
         }
     }
 
-    @Test fun matchesTheCardArtworkButNeverReplacesAPhonesEditedRecipe() {
-        val camera=Simulation.example()
-        val shot=Capture(12,960,camera.name,camera.values)
-        assertSame(camera,shot.recordedSimulation(emptyList(),listOf(camera)))
-        val edited=camera.copy(values=neutral)
-        val recovered=checkNotNull(shot.recordedSimulation(listOf(edited),listOf(camera)))
-        assertNotEquals(edited.cardId,recovered.cardId)
-        assertEquals(camera.values,recovered.values)
-        assertNull(shot.copy(values=null).recordedSimulation(emptyList(),listOf(camera)))
+    @Test fun rawBatchUsesTheFirstMatchingLookAndKeepsTheUsersChoiceWhenPaging() {
+        val hub=hub()
+        val other=Simulation("Other film")
+        val original=test.runOnIdle { hub.library.first() }
+        fun raw(sim:Simulation)=Frame(ByteArray(1152000),name=sim.id,capture=Capture(12,960,sim.cameraName,sim.values))
+        val batch=listOf(raw(original),raw(other))
+        try {
+            test.runOnIdle {
+                hub.save(other)
+                hub.useFrames(batch)
+                assertEquals(original.id,hub.active)
+                hub.selectFrame(batch.last())
+                assertEquals(original.id,hub.active)
+                hub.active=other.id
+                hub.selectFrame(batch.first())
+                assertEquals(other.id,hub.active)
+            }
+        } finally {
+            test.runOnIdle { hub.remove(other) }
+        }
     }
 
     @Test fun returningFromAnotherTabKeepsAnIconDraftWithItsOriginalSimulation() {
@@ -84,12 +106,12 @@ import org.junit.runner.RunWith
         val drawing=Simulation("Night",icon=Simulation.example().icon)
         try {
             test.runOnIdle { hub.save(drawing) }
-            test.onNodeWithText("Simulations").performClick()
+            test.onNodeWithText("Films").performClick()
             test.onNodeWithContentDescription("Edit pixel icon").performClick()
             test.onNodeWithContentDescription("Clear icon").performClick()
             test.onNodeWithText("Gallery").performClick()
             test.runOnIdle { hub.active=original.id }
-            test.onNodeWithText("Simulations").performClick()
+            test.onNodeWithText("Films").performClick()
             test.onNodeWithText("NIGHT").assertIsDisplayed()
             test.onNodeWithContentDescription("Undo stroke").assertIsEnabled().performClick()
             test.onNodeWithContentDescription("Redo stroke").assertIsEnabled().performClick()
