@@ -1,5 +1,13 @@
 # Port and verification checklist
 
+## Alpha16 film library and export
+
+The Android 8 emulator tests cover the bundled SWEET NOSTALGY PNG, first launch, upgrading an existing library, avoiding duplicates and restoring a deleted starter film. The export tests reproduce a remembered offline drive competing with Android's file picker. They read the PNG and JSON files back and compare the recipes with the chosen simulation.
+
+On the Fairphone, the alpha15 fix exported SWEET NOSTALGY to Downloads. The exported PNG supplies the exact icon and 56 controls included in alpha16.
+
+First-install tests use temporary card folders and the local v008 reference. Both startup timings have separate settings checks. Recovery tests distinguish an interrupted write using the older Try-X recipe from a new one and reject mismatched data.
+
 ## Alpha14 app updates
 
 The [release tests](../app/src/test/java/computer/jakub/hackmera/update/ReleaseFeedTest.kt) cover release ordering, approved GitHub URLs, transfer limits and rejecting incomplete or mismatched APKs. The [update policy tests](../app/src/test/java/computer/jakub/hackmera/update/UpdatePolicyTest.kt) check the daily schedule, cached offers and package identity. The [Settings tests](../app/src/androidTest/java/computer/jakub/hackmera/AppUpdatePanelTest.kt) exercise the yellow dot, notes, manual checks and user-initiated installation.

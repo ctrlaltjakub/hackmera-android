@@ -94,7 +94,16 @@ data class Simulation(
             )
         }
 
-        fun example(): Simulation {
+        // Use the exported recipe itself, so the app and first-install card
+        // settings always start with exactly the same artwork and controls.
+        private val bundled by lazy {
+            val png=checkNotNull(Simulation::class.java.getResourceAsStream("/films/sweet-nostalgy.png"))
+            png.use { Recipe.read(it.readBytes()) }
+        }
+        fun example(): Simulation = bundled
+
+        // Required only to recognize incomplete settings files from older installs.
+        internal fun legacyExample(): Simulation {
             val ink = 0xff432547.toInt()
             val gold = 0xfff7c233.toInt()
             val icon = List(256) {

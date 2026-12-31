@@ -20,8 +20,8 @@ class CompatibilityTest {
         assertEquals(Recipe.read(input("v2.json")),late)
         assertArrayEquals(input("v1.hmf"),config(listOf(early)).encode())
         val original = Recipe.read(input("try-x.json"))
-        assertEquals(original.values,Simulation.example().values)
-        assertNotEquals(original.icon,Simulation.example().icon)
+        assertEquals(original.values,Simulation.legacyExample().values)
+        assertNotEquals(original.icon,Simulation.legacyExample().icon)
         assertArrayEquals(input("v2.hmf"),config(listOf(late,original)).encode())
         for (name in listOf("v1.hmf","v2.hmf")) {
             val a = input(name)

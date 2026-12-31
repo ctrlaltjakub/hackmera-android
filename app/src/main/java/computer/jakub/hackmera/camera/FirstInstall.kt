@@ -21,8 +21,6 @@ internal class FirstInstall(
         val reserved=Regex("""HI[0-9A-F]{6}\.(TAG|MOD|SET|TMP|LOG|ST0|ST1)""")
         private const val NORMAL_FILE="JH_5408202612250101_0852BD42.bin"
         private const val DELAYED_FILE="JH_5408202612250101_0852BCD7.bin"
-        private const val NORMAL_SETTINGS="bdbf80a62866c084c3651fa6ef42fc36827e9eff368ed3402b85a28c2dcf0448"
-        private const val DELAYED_SETTINGS="a3e9533c62b99f1791558b2cc7a2fcb1071e00da17bec98867d436b2a96961f6"
         private const val CHANGED="The camera or card changed. Keep USB-C connected and check the installation files."
         private fun stockFolders(c:Card)=c.index["DCIM"]?.directory==true && c.index["SPIDCIM"]?.directory==true
         private fun conflict(name:String)=!name.contains('/') && (
@@ -94,7 +92,8 @@ internal class FirstInstall(
                 require(OwnerReinstall.enabled && data.getString("link").matches(Regex("[a-f0-9]{64}")) &&
                     data.getString("prior").matches(Regex("[a-f0-9]{8}")) &&
                     hashes[1].matches(Regex("[a-f0-9]{64}")) && data.getString("activation") in setOf("staging","possible"))
-            } else if(schema>=2) require(hashes[1]==if(delayedStartup) DELAYED_SETTINGS else NORMAL_SETTINGS)
+            } else if(schema>=2) require(hashes[1]==HybridKit.settingsDigest(delayedStartup) ||
+                hashes[1]==HybridKit.settingsDigest(delayedStartup,legacy=true))
         }
     }
 

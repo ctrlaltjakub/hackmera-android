@@ -2,6 +2,7 @@ package computer.jakub.hackmera
 
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.camera.FirstInstall.Phase
+import computer.jakub.hackmera.film.Simulation
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -26,6 +27,31 @@ class FirstInstallTest {
     private val installedNames=slots+listOf("HACK.BIN","HACKMERA.DAT")
 
     private fun String.update()=startsWith("JH_",true)
+
+    private fun settings(film:Simulation,delayed:Boolean)=
+        CardFormat(listOf(film),Preferences(delayedStartup=delayed),BuildFamily.EARLY).encode()
+
+    private fun assertBundled(config:CardFormat) {
+        val film=config.films.single()
+        val expected=Simulation.example()
+        assertEquals("SWEET NOSTALGY",film.name)
+        assertEquals(expected.cardId,film.cardId)
+        assertEquals(expected.values,film.values)
+        assertEquals(expected.icon.map { it.rgb565() },film.icon.map { it.rgb565() })
+    }
+
+    @Test fun currentAndPreviousSettingsMatchOnlyTheirApprovedStartupProfiles() {
+        for(delayed in listOf(false,true)) {
+            val current=settings(Simulation.example(),delayed)
+            val previous=settings(Simulation.legacyExample(),delayed)
+            assertBundled(CardFormat.decode(current))
+            assertEquals(HybridKit.settingsDigest(delayed),current.sha256())
+            assertEquals(HybridKit.settingsDigest(delayed,legacy=true),previous.sha256())
+            assertNotEquals(current.sha256(),previous.sha256())
+            assertNotEquals(HybridKit.settingsDigest(!delayed),current.sha256())
+            assertNotEquals(HybridKit.settingsDigest(!delayed,legacy=true),previous.sha256())
+        }
+    }
 
     private inner class Fixture(original:Boolean=true,writable:Boolean=true,internalPhotos:Boolean=true) {
         val root=folder.newFolder()
@@ -224,7 +250,7 @@ class FirstInstallTest {
         assertTrue(decoded.settings.detail)
         assertFalse(decoded.settings.raw)
         assertFalse(decoded.settings.delayedStartup)
-        assertEquals(listOf("TRY-X 400"),decoded.films.map { it.name })
+        assertBundled(decoded)
         System.getenv("HYBRID_TEST_OUTPUT")?.let { path ->
             val dest=File(path)
             check(dest.isDirectory && !dest.resolve("DCIM").exists())
@@ -253,7 +279,7 @@ class FirstInstallTest {
         f.checkBackup()
         val config=CardFormat.decode(f.root.resolve("HACKMERA.DAT").readBytes())
         assertEquals(Preferences(delayedStartup=true),config.settings)
-        assertEquals(listOf("TRY-X 400"),config.films.map { it.name })
+        assertBundled(config)
         val normal=Fixture()
         normal.start()
         val before=normal.root.listFiles()!!.single { it.name.update() }.readBytes()
@@ -383,6 +409,35 @@ class FirstInstallTest {
         assertEquals(Phase.CHECK_FILES,f.phase())
         f.noWrites { f.service().clear(f.card(),true) }
         f.noWrites { f.service().clear(f.card(),false) { true } }
+    }
+
+    @Test fun interruptedSettingsRequireTheExactFilmAndTimingFromTheReceipt()=runBlocking {
+        val baseline=Fixture()
+        baseline.start()
+        val afterSettings=baseline.operations.indices.filter { baseline.operations[it]=="write" }[2]+1
+        for(delayed in listOf(false,true)) {
+            val f=Fixture()
+            f.failAfter=afterSettings
+            refused { f.start(delayed=delayed) }
+            f.failAfter=null
+            val file=f.root.listFiles()!!.single { it.extension=="SET" }
+            val current=file.readBytes().copyOf(512)
+            file.writeBytes(current)
+            assertEquals(Phase.INTERRUPTED,f.phase())
+            val earlier=settings(Simulation.legacyExample(),delayed)
+            file.writeBytes(earlier.copyOf(512))
+            assertEquals(Phase.CHECK_FILES,f.phase())
+            val record=f.records.resolve("install.json")
+            val receipt=org.json.JSONObject(record.readText())
+            record.writeText(receipt.put("settings",earlier.sha256()).toString())
+            assertEquals(Phase.INTERRUPTED,f.phase())
+            file.writeBytes(current)
+            assertEquals(Phase.CHECK_FILES,f.phase())
+            f.noWrites { f.service().clear(f.card(),false) }
+            file.writeBytes(earlier.copyOf(512))
+            f.service().clear(f.card(),false)
+            assertEquals(f.initial,f.inventory())
+        }
     }
 
     @Test fun acceptsOnlyTheCorrectPrefixForInterruptedReservationStages()=runBlocking {
@@ -529,7 +584,9 @@ class FirstInstallTest {
         f.start(delayed=delayed)
         if(previous!=null) {
             val record=f.records.resolve("install.json")
-            val receipt=org.json.JSONObject(record.readText()).put("module",previous.sha256())
+            val earlier=settings(Simulation.legacyExample(),delayed)
+            f.root.resolve("HACKMERA.DAT").writeBytes(earlier)
+            val receipt=org.json.JSONObject(record.readText()).put("module",previous.sha256()).put("settings",earlier.sha256())
             if(build<0x308) {
                 val tag=f.root.listFiles()!!.single { it.extension=="TAG" }
                 tag.writeText(tag.readText().replace("Hackmera ","Hackmera install "))

@@ -258,7 +258,7 @@ private enum class Naming(val title:String) {
                     duplicate={ name(Naming.DUPLICATE,it) },
                     export={ film,format -> export(film,format) },
                     remove={ deletingId=it.id })
-                if(hub.library.isEmpty()) TextButton(onClick=hub::restoreExample) { Text("Restore Try-X 400") }
+                if(hub.library.isEmpty()) TextButton(onClick=hub::restoreExample) { Text("Restore ${Simulation.example().name}") }
             }
             if(connected) Filters(hub)
         }

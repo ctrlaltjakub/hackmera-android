@@ -84,7 +84,7 @@ This is a display preference. **The files remain unencrypted and visible on the 
 
 ## Film simulations and backups
 
-In **Films**, tap the film name to open your library. Start from the included Try-X 400 simulation, duplicate a look or choose **New**. Draw a 16 × 16 pixel icon and adjust 56 controls for colour, exposure, tone, grain, sharpness and more. Use **Versions** to revisit earlier edits.
+In **Films**, tap the film name to open your library. Start from the included **SWEET NOSTALGY** simulation, duplicate a look or choose **New**. Draw a 16 × 16 pixel icon and adjust 56 controls for colour, exposure, tone, grain, sharpness and more. Use **Versions** to revisit earlier edits.
 
 1. Tap **Choose RAW photos** to pick up to 12 shots from your phone or camera. Matching files appear once. Hackmera selects the first shot’s recorded simulation when it finds a match.
 2. Tap the film icon beside **Change RAW** to compare looks. Check the histogram and adjust the same simulation across your selection.

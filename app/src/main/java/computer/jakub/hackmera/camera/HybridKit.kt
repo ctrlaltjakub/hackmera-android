@@ -1,5 +1,6 @@
 package computer.jakub.hackmera.camera
 
+import computer.jakub.hackmera.film.Simulation
 import java.io.InputStream
 
 /** Only the verified program and resource region survives import. The
@@ -76,6 +77,14 @@ internal class HybridKit private constructor(private val loader:ByteArray,privat
         const val LOADER="e7fc1eaa9dd1c6a9b44d4f17b9a89545b2fb381715ffc3f9ceb53e733d411810"
         const val DEFAULT="57dd14bd4079f974118792096fbe1ea25c9657bd52500e7acde16f2cc00ea637"
         const val DELAYED="988fd7e1ec2476ed635c7c802016a54545836b29261cc8a83fbce0e1cc0c5b62"
+        // The two approved startup timings have different settings bytes.
+        // Try-X is retained only to verify transfers started before alpha16.
+        internal fun settingsDigest(delayedStartup:Boolean,legacy:Boolean=false)=when {
+            legacy && delayedStartup -> "a3e9533c62b99f1791558b2cc7a2fcb1071e00da17bec98867d436b2a96961f6"
+            legacy -> "bdbf80a62866c084c3651fa6ef42fc36827e9eff368ed3402b85a28c2dcf0448"
+            delayedStartup -> "7cf528b7b06d21cdc7e104cf725d436c33a5fcd0d782f4a7b10de966b8dcf739"
+            else -> "64afa92391f5e7f03c46161ca69c383febbd801787168c67567b8a63880bbcef"
+        }
         private const val LOADER_OFFSET=0x21824
         private const val STAMP=0x218d0
         private const val CLOCK=0x1fae8
@@ -144,14 +153,20 @@ internal class HybridKit private constructor(private val loader:ByteArray,privat
 
     internal fun matchesStage(index:Int,original:OriginalProgram,partial:ByteArray,digest:String,
                               delayedStartup:Boolean):Boolean {
-        val planned=initialParts(original,delayedStartup)[index]
+        val planned=if(index==1 && digest==settingsDigest(delayedStartup,legacy=true)) {
+            Part("HACKMERA.DAT",initialSettings(Simulation.legacyExample(),delayedStartup).encode())
+        } else initialParts(original,delayedStartup)[index]
         return planned.digest==digest && partial.size<planned.size && planned.copy().copyOf(partial.size).contentEquals(partial)
     }
 
+    private fun initialSettings(film:Simulation,delayedStartup:Boolean)=
+        CardFormat(listOf(film),Preferences(delayedStartup=delayedStartup),BuildFamily.EARLY)
+
     private fun initialParts(original:OriginalProgram,delayedStartup:Boolean):List<Part> {
-        val settings=CardFormat(listOf(computer.jakub.hackmera.film.Simulation.example()),
-            Preferences(delayedStartup=delayedStartup),BuildFamily.EARLY)
-        return prepare(Part("HACK.BIN",extension),original,settings)
+        val settings=initialSettings(Simulation.example(),delayedStartup)
+        val parts=prepare(Part("HACK.BIN",extension),original,settings)
+        check(parts[1].digest==settingsDigest(delayedStartup))
+        return parts
     }
 
     private fun prepare(first:Part,original:OriginalProgram,settings:CardFormat):List<Part> {

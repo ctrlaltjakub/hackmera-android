@@ -26,7 +26,7 @@ import java.nio.ByteBuffer
             "3ebbb5abb0f49e32311e12b369e76cec1d744f61c5c084d805e319197c564008"
         )
         var i=0
-        for(w in listOf(800,960)) for(settings in listOf(neutral,Simulation.example().values,dials.mapIndexed { n,d -> if(n%2==0)d.min else d.max })) {
+        for(w in listOf(800,960)) for(settings in listOf(neutral,Simulation.legacyExample().values,dials.mapIndexed { n,d -> if(n%2==0)d.min else d.max })) {
             val b=Engine.develop(Frame(raw=raw,width=w),settings)
             val out=ByteBuffer.allocate(b.byteCount)
             b.copyPixelsToBuffer(out)

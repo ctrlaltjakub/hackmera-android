@@ -96,10 +96,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         distinguishPalettes(Palette.readAll(prefs.getString("palettes","[]")!!),builtins)
     }.getOrDefault(emptyList()))
         private set
-    var library by mutableStateOf(runCatching {
-        val array = JSONArray(prefs.getString("recipes","[]"))
-        List(array.length()) { Simulation.fromJson(array.getJSONObject(it)) }
-    }.getOrDefault(emptyList()).ifEmpty { if (prefs.contains("recipes")) emptyList() else listOf(Simulation.example()) })
+    var library by mutableStateOf(loadFilmLibrary(prefs))
         private set
     var active by mutableStateOf(library.firstOrNull()?.id)
     var hardwareSeen by mutableStateOf(false)
@@ -1234,7 +1231,10 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         persist(library.filterNot { it.id==sim.id })
         if(sim.id==active) active=library.firstOrNull()?.id
     }
-    fun restoreExample() { if (library.none { it.id=="tryx400" }) save(Simulation.example()) }
+    fun restoreExample() {
+        val example=Simulation.example()
+        if(library.none { it.cardId==example.cardId || it.sameLook(example) }) save(example)
+    }
 
     private data class Opportunity(val address:String?,val blocked:Boolean,val ready:Boolean,
                                    val media:Boolean,val clock:Boolean,val move:Boolean)

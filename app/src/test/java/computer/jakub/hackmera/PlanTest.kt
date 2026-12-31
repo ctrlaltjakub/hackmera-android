@@ -8,7 +8,7 @@ import org.junit.Test
 class PlanTest {
     @Test fun changingStartupCannotSilentlyReplaceACameraSimulation() {
         val camera = CardFormat.decode(javaClass.getResourceAsStream("/v2.hmf")!!.use { it.readBytes() })
-        val local = Simulation.example()
+        val local = Simulation.legacyExample()
         val sync = SimulationSync(camera.films,listOf(local))
         val exact = sync.proposed(sync.initial,emptySet())
         assertEquals(camera.films,exact)

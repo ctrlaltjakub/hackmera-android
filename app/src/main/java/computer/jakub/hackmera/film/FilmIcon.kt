@@ -72,7 +72,7 @@ internal object FilmIcon {
         }
     }
 
-    /** A single edited pixel, an intentionally blank icon and the original
-     * Try-X artwork all stay untouched when the name changes. */
+    /** A single edited pixel, an intentionally blank icon and bundled
+     * artwork all stay untouched when the name changes. */
     fun styleOf(film:Simulation):Int? = wraps.indices.firstOrNull { draw(film.name,it)==film.icon }
 }

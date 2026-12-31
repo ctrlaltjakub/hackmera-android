@@ -39,6 +39,42 @@ class PhoneLibraryTest {
     }
     private lateinit var hub:Hub
     @After fun cleanup() { preferences.forEach { context.deleteSharedPreferences(it) } }
+    @Test fun bundledFilmOnFirstRunAndRestoreMatchesTheOriginalPng() {
+        start()
+        val example=Simulation.example()
+        val png=checkNotNull(javaClass.getResourceAsStream("/films/sweet-nostalgy.png")).use { it.readBytes() }
+        assertEquals("fd26e85f5e788dfdeebfd478aedc960bbf22db1572c03bfb7046bdb69b0d8ddc",png.sha256())
+        assertEquals("SWEET NOSTALGY",example.name)
+        assertEquals(56,example.values.size)
+        assertEquals(256,example.icon.size)
+        test.runOnIdle {
+            assertEquals(listOf(example),hub.library)
+            hub.remove(example)
+            assertTrue(loadFilmLibrary(app.getSharedPreferences("workshop",Context.MODE_PRIVATE)).isEmpty())
+        }
+        test.onNodeWithText("Films").performClick()
+        test.onNodeWithText("Restore SWEET NOSTALGY").performScrollTo().performClick()
+        test.runOnIdle { assertEquals(listOf(example),hub.library) }
+    }
+
+    @Test fun upgradeOffersTheFilmOnceWithoutChangingSavedLooksOrRecreatingDeletions() {
+        val prefs=app.getSharedPreferences("workshop",Context.MODE_PRIVATE)
+        fun before(vararg films:Simulation) {
+            prefs.edit().clear().putString("recipes",org.json.JSONArray(films.map { it.json() }).toString()).apply()
+        }
+        val original=Simulation.legacyExample().copy(name="My custom look")
+        val newFilm=Simulation.example()
+        before(original)
+        repeat(2) { assertEquals(listOf(original,newFilm),loadFilmLibrary(prefs)) }
+        prefs.edit().putString("recipes",org.json.JSONArray(listOf(original.json())).toString()).apply()
+        assertEquals(listOf(original),loadFilmLibrary(prefs))
+        for(own in listOf(newFilm,newFilm.copy(id="other"),newFilm.copy(name="My edits"))) {
+            before(own)
+            assertEquals(listOf(own),loadFilmLibrary(prefs))
+        }
+        before()
+        assertTrue(loadFilmLibrary(prefs).isEmpty())
+    }
     private fun start() {
         test.setContent {
             hub=viewModel<Hub> { Hub(app) }
@@ -277,7 +313,7 @@ class PhoneLibraryTest {
         test.onNodeWithContentDescription("Library").performClick()
         // The camera stores uppercase names. Locally created films keep their spelling.
         val dawn=test.onNodeWithContentDescription("Use DAWN on camera")
-        val example=test.onNodeWithContentDescription("Use Try-X 400 on camera")
+        val example=test.onNodeWithContentDescription("Use SWEET NOSTALGY on camera")
         val sync=test.onNodeWithText("Sync to camera")
         sync.assertDoesNotExist()
         example.assertIsOff().performScrollTo().performClick()
@@ -309,7 +345,7 @@ class PhoneLibraryTest {
             assertTrue(actual.settings.raw)
             assertTrue(Simulation.example().sameOnCamera(actual.films.single()))
             assertFalse(hub.filmsChanged)
-            assertEquals(listOf("Try-X 400","DAWN"),hub.library.map { it.name })
+            assertEquals(listOf("SWEET NOSTALGY","DAWN"),hub.library.map { it.name })
         }
         test.onNodeWithText("1 / 16 on camera").assertExists()
         sync.assertDoesNotExist()
