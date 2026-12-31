@@ -20,6 +20,9 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.concurrent.CancellationException
 
 /** Synthetic images, an in-memory card and a dedicated private cache.
@@ -65,7 +68,10 @@ class DerivedGalleryTest {
     }
 
     @Test fun reopenAndRedevelopKeepOnePrivatePhotoAndItsRecipe() {
+        val start=System.currentTimeMillis()
         val copy=develop(true)
+        assertTrue(copy.file.modified in start..System.currentTimeMillis())
+        assertNull(copy.galleryTags().date)
         assertTrue(copy.developed)
         assertTrue(copy.canReturnToCard)
         assertNull(copy.record)
@@ -82,6 +88,23 @@ class DerivedGalleryTest {
         assertEquals(true,reopened.privacy.marked(saved))
         assertFalse(reopened.privacy.canPublish(saved,false))
         assertTrue(reopened.privacy.canPublish(saved,true))
+    }
+
+    @Test fun developedJpegKeepsTheRawTimeInTheLibraryAndInThePhoto() {
+        val local=LocalDateTime.of(2024,6,18,0,17,23)
+        val taken=local.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val bytes=jpeg(0xff268970.toInt())
+        fun save()=library.develop(bytes,800,recipe,rawKey,false,taken) {}
+        val copy=save()
+        assertEquals(copy.digest,save().digest)
+        val reopened=Collection(library.folder).scan().single()
+        assertEquals(taken,reopened.file.modified)
+        assertEquals(local,reopened.galleryTags().date)
+        val exif=reopened.open().use { ExifInterface(it) }
+        val offset=checkNotNull(exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL))
+        assertEquals(6,offset.length)
+        assertEquals(taken,local.toInstant(ZoneOffset.of(offset)).toEpochMilli())
+        tags(reopened.open().use { it.readBytes() })
     }
 
     @Test fun interruptedDevelopmentLeavesNoOriginalOrTemporaryFile() {

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Verify synthetic gallery copies on a disposable Android 16 AVD only.
 
-Install the debug and test APKs, export LEGACY8 and build hybrid-remote-lab
-in the firmware checkout first. Use its Python environment. For --card-probe
+Install the debug and test APKs. Run with only the emulator serial for sync
+checks. For the full suite, export LEGACY8, build hybrid-remote-lab and pass
+the firmware checkout first. Use its Python environment. For --card-probe
 select internal MediaProbe in Hackmera beforehand. It must contain only empty
 DCIM and SPIDCIM directories, optionally also empty RAW and HMETA directories.
 """
@@ -87,16 +88,38 @@ def run(args):
             raise SystemExit("Unexpected private test clip. Leaving it unchanged.")
         return True
 
-    methods = ["rotatedJpeg", "singleDngStaysPrivate", "originalAvi"]
+    methods = [
+        "SystemGalleryTest#rotatedJpeg",
+        "SystemGalleryTest#singleDngStaysPrivate",
+        "PhoneGalleryBackfillTest#interruptedPublicationKeepsItsLinkAndResumesWithoutDuplicates",
+        "PhoneGalleryBackfillTest#alpha11UpgradeRepairsPhotoAndVideoDatesWithoutRepublishing",
+        "PhoneGalleryBackfillTest#charmeraColonDateSurvivesMidnightBeforeTheFirstGalleryScan",
+        "PhoneGalleryBackfillTest#newSyncUsesExifOffsetAcrossMidnightAndKeepsTheOriginalBytes",
+        "PhoneGalleryBackfillTest#retryAfterGalleryRestoreReusesTheSamePhoto",
+        "PhoneGalleryBackfillTest#keepInTrashDoesNotRepublishThePhotoOnSync",
+        "PhoneGalleryBackfillTest#saveSeparateCopyLeavesTheOldPhotoInTrashAndReusesTheNewCopy",
+        "PhoneGalleryBackfillTest#savingSeparatelyKeepsAnExternalEditAndTracksOnlyTheNewCopy",
+        "PhoneGalleryBackfillTest#savingSeparatelyAfterRotationReusesTheAlreadyPublishedRotation",
+        "PhoneGalleryBackfillTest#restoringAnIdenticalOriginalReusesTheSurvivingGalleryCopy",
+        "PhoneGalleryBackfillTest#enablingPublishesPriorImportsOnceWhileSensitivePhotosStayPrivate",
+        "GalleryWorkflowTest#phoneGalleryFailureExplainsTheFileAndCanBeReopenedAndRetried",
+        "GalleryWorkflowTest#phoneGalleryConflictKeepsPrivatePreviewsHiddenAndExplainsSeparateCopy",
+        "GalleryWorkflowTest#googlePhotosGuideOpensInSettingsWithoutChangingPrivacyOrStartingSync",
+        "DerivedGalleryTest#developedJpegKeepsTheRawTimeInTheLibraryAndInThePhoto",
+    ]
     options = ["-e", "systemGallery", "emulator"]
+    if args.firmware:
+        methods.append("SystemGalleryTest#originalAvi")
     if args.card_probe:
-        methods.append("providerRoundTrip")
+        if not args.firmware:
+            raise SystemExit("Supply the firmware checkout to use --card-probe")
+        methods.append("SystemGalleryTest#providerRoundTrip")
         options += ["-e", "cardProbe", "MediaProbe"]
-    selector = ",".join(f"{APP}.SystemGalleryTest#{name}" for name in methods)
+    selector = ",".join(f"{APP}.{name}" for name in methods)
     guard()
-    clip = movie(args.firmware)
+    clip = movie(args.firmware) if args.firmware else None
     guard()
-    existing = staged()
+    existing = clip is None or staged()
     if not existing:
         private(f"test ! -e {CACHE} && test ! -L {CACHE} && dd of={CACHE} bs=64k", clip)
         if not staged():
@@ -117,7 +140,7 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("firmware", type=Path)
+    parser.add_argument("firmware", type=Path, nargs="?")
     parser.add_argument("serial", help="Dedicated test emulator, e.g. emulator-5554")
     parser.add_argument("--card-probe", action="store_true", help="Also test the preselected MediaProbe folder")
     run(parser.parse_args())

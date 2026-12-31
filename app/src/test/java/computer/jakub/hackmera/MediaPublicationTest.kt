@@ -50,7 +50,7 @@ class MediaPublicationTest {
         val item=original("DNG")
         val original=checkNotNull(item.local)
         original.writeBytes(ByteArray(bytes.size))
-        assertThrows(IllegalStateException::class.java) {
+        assertThrows(GalleryException::class.java) {
             item.withGalleryCopy(folder.root,0) { it.write(ByteArrayOutputStream()) }
         }
         assertFalse(File(original.parentFile,"public").exists())

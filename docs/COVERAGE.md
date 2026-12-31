@@ -1,5 +1,11 @@
 # Port and verification checklist
 
+## Alpha12 phone gallery checks
+
+The Android 16 [phone gallery tests](../app/src/androidTest/java/computer/jakub/hackmera/PhoneGalleryBackfillTest.kt) check that date repairs preserve the contents and Android media identifiers of existing JPEGs and videos. They cover a JPEG whose time zone offset crosses midnight, files dated by modification time and repeated sync. [Developed JPEG tests](../app/src/androidTest/java/computer/jakub/hackmera/DerivedGalleryTest.kt) check that the shot’s date survives reopening.
+
+The tests also check that **Retry** reuses a restored copy, **Keep in Trash** skips it while it remains there and **Save separate copy** preserves an external edit or a trashed copy. [Gallery interaction tests](../app/src/androidTest/java/computer/jakub/hackmera/GalleryWorkflowTest.kt) simulate full storage and check that **Review sync issues** reopens, retries only the affected files and hides marked previews.
+
 ## Alpha11 phone gallery checks
 
 The Android 16 emulator verified that existing JPEGs and videos move to the Hackmera folders with the same contents and Android media identifiers. The tests also cover undeclared and edited copies, deleted items, private photos, new JPEG development, rotation, deletion and recovery. The RAW cleanup test checks cancellation and refuses to remove a copy if either file has changed. A separate Settings test opens and closes the Google Photos guide with sharing off.
@@ -156,9 +162,9 @@ On one Fairphone 6 and 0.3.14-dev, we tested the automatic move after leaving Re
 
 The RAW-only path excludes JPEGs and their records. Manual phone removals enter a private recovery folder for 30 days. The app checks file identities before restoration or expiry. Developed JPEGs are independent photos carrying simulation metadata. [DerivedMediaTest](../app/src/test/java/computer/jakub/hackmera/DerivedMediaTest.kt) checks unused numbers, collisions and duplicate returns. Hardware playback of a phone-developed or rotated JPEG remains unverified.
 
-For the system media library tests, install the debug app and its Android test APK on a disposable Android 16 emulator. Use the firmware test environment from the Remote section, including a private LEGACY8 reference, and build the firmware with `make hybrid-remote-lab`. With adb on PATH, run `python3 tools/system-gallery.py ../hackmera-firmware emulator-5554` using the emulator’s serial number. This covers private originals, shared orientation, duplicate prevention and replacing a deleted shared copy. It exercises Android’s media library, without a Google account or cloud upload.
+For the system media library tests, install the debug app and its Android test APK on a disposable Android 16 emulator. Run `python3 tools/system-gallery.py emulator-5554` with that emulator’s serial number for the sync checks, including date repairs and recovery from interrupted writes. These checks use synthetic files and require no camera or firmware. For an additional camera video test, use the firmware test environment from the Remote section, including a private LEGACY8 reference, and build the firmware with `make hybrid-remote-lab`. With adb on PATH, run `python3 tools/system-gallery.py ../hackmera-firmware emulator-5554` using the emulator’s serial number. This covers private originals, shared orientation, date repairs, duplicate prevention, Trash recovery and replacing a permanently deleted shared copy. It exercises Android’s media library without a Google account or cloud upload.
 
-For the optional document provider test, first make an empty MediaProbe folder in the emulator’s shared storage with empty DCIM and SPIDCIM folders inside it. Select MediaProbe in Hackmera and allow access. Append `--card-probe` to the command. The fourth check returns a synthetic JPEG, DNG, video and verified photo record, imports them back into an isolated directory and tests repeat copies and repair. Only the matching test files are cleaned up. This exercise cannot confirm behavior of physical USB media.
+For the optional document provider test, first make an empty MediaProbe folder in the emulator’s shared storage with empty DCIM and SPIDCIM folders inside it. Select MediaProbe in Hackmera and allow access. Append `--card-probe` to the command. This additional check returns a synthetic JPEG, DNG, video and verified photo record, imports them back into an isolated directory and tests repeat copies and repair. Only the matching test files are cleaned up. This exercise cannot confirm behavior of physical USB media.
 
 ### Film simulations from Gallery
 

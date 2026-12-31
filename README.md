@@ -2,7 +2,7 @@
 
 A native, offline-first camera library, film simulation editor and card manager for the Charmera. Independent of Kodak, RETO and Generalplus.
 
-**Android preview 0.1.0-alpha11.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
+**Android preview 0.1.0-alpha12.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
 
 **First installation can permanently disable the camera.** First installation on an untouched factory camera remains untested. A Fairphone 6 restored Kodak v008 on one previously modified camera in a supervised test. The live previews in Photo and Video both worked after restart. We then reinstalled Hackmera on that same camera and confirmed live Photo. We also tested card updates and Remote through 0.3.14-dev on that camera. Read the [installation risks and recovery limits](docs/ORIGINAL.md#experimental-first-installation) before preparing a card.
 
@@ -66,11 +66,22 @@ On Android 10 or later, open **Settings → Phone gallery** and turn on **Show i
 
 Sync runs from Hackmera to Android. Rotating, deleting or restoring a photo in Hackmera also updates its gallery copy. Hackmera checks that it created the copy and that its contents are unchanged before updating it. Turning sync off leaves existing copies in place. Gallery apps may back up shared files online.
 
+Look for photos under the date you took them. Hackmera uses the JPEG’s capture time and any recorded time zone offset. It converts the camera’s unusual date separator to standard EXIF format on new shared copies. For videos and JPEGs without a capture time, it uses the original file’s modification date. JPEGs you develop from RAW keep the shot’s date when available.
+
+Google Photos groups pictures taken before 04:00 with the previous day. An older backup can keep its own date even if the local date is correct. To [edit the time of a backed-up photo](https://support.google.com/photos/answer/6128850?co=GENIE.Platform%3DAndroid&hl=en), swipe up on it in Google Photos and tap the pencil beside the date.
+
 With sync off, open a JPEG or video and tap **Show in phone gallery** to share just that file. On Android 8 and 9, use **Save gallery copy** and choose Pictures or Movies.
+
+#### If a file won’t sync
+
+Open **Settings → Phone gallery → Review sync issues** to see each affected file, what went wrong and what to do next. **Retry** checks only the listed files.
+
+- If a copy is in your phone gallery’s Trash, restore it there and tap **Retry** in Hackmera. Or choose **Keep in Trash** to skip it while it’s there. The original stays in Hackmera.
+- To keep an edited or trashed copy untouched, choose **Save separate copy** and confirm. Future changes sync to the new copy.
 
 #### After an update
 
-If sync is on, Hackmera moves synced JPEGs and videos from `DCIM/Camera` to the Hackmera folders. It moves only copies it can verify against your current phone library. Other files stay where they are. If you previously enabled sharing for new imports only, tap **Sync existing photos and videos** to include the rest.
+If sync is on, Hackmera corrects the dates of verified gallery copies in place. It also moves verified JPEGs and videos from `DCIM/Camera` to the Hackmera folders. Other files stay where they are. If you previously enabled sharing for new imports only, tap **Sync existing photos and videos** to include the rest.
 
 The update leaves old RAW copies in your phone gallery. If Hackmera has a record of sharing RAWs, **Settings → Phone gallery** offers a one-time cleanup. Tap **Remove old RAW copies** and confirm. Before removing a gallery copy, Hackmera verifies the private original, confirms it created the copy and checks that the two files match byte for byte. It keeps the private originals and any copies it can’t verify. Check cloud backups separately.
 

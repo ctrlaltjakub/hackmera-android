@@ -16,11 +16,13 @@ class StudioExportTest {
             assertEquals(if(detail) 960 else 800,fallback.width)
             assertSame(raw.packed,fallback.raw)
             assertNull(fallback.capture)
+            assertNull(fallback.capturedAt)
             for(width in listOf(800,960)) {
                 val shot=Capture(12,width,"MONO",Simulation.example().values)
-                val frame=raw.copy(capture=shot).studioFrame("Photo","key",detail)
+                val frame=raw.copy(capture=shot).studioFrame("Photo","key",detail,capturedAt=1700000000000L)
                 assertEquals(width,frame.width)
                 assertSame(shot,frame.capture)
+                assertEquals(1700000000000L,frame.capturedAt)
                 assertEquals("key",frame.rotationKey)
             }
         }

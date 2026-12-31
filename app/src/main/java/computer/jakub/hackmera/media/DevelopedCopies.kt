@@ -4,10 +4,16 @@ import androidx.exifinterface.media.ExifInterface
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.film.*
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.Locale
 
 internal const val DEVELOPED_TAG="HackmeraStudio1/"
 internal val Item.developed get()=source.startsWith("developed:")
+private val originalDate=DateTimeFormatter.ofPattern("uuuu:MM:dd HH:mm:ss",Locale.ROOT)
+private val originalOffset=DateTimeFormatter.ofPattern("xxx",Locale.ROOT)
 
 // Carry the exact name and 56 dials in the JPEG. No camera ID, private
 // filesystem path, RAW fingerprint or invented exposure data is exported.
@@ -31,15 +37,22 @@ internal fun developedCapture(tag:String):Capture?=runCatching {
 }.getOrNull()
 
 internal fun Collection.develop(bytes:ByteArray,width:Int,sim:Simulation,key:String,privatePhoto:Boolean,
-                                active:()->Unit):Item {
+                                capturedAt:Long?=null,active:()->Unit):Item {
     checkSpace(bytes.size.toLong()*3)
     val temp=File.createTempFile(".develop-",".jpg",folder)
     try {
         temp.writeBytes(bytes)
         val tag=developedTag(width,sim)
+        val taken=capturedAt?.takeIf { it>0 }
         ExifInterface(temp).apply {
             setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION,tag)
             setAttribute(ExifInterface.TAG_SOFTWARE,"Hackmera Studio")
+            // Keep the capture date even if copying the JPEG resets its file time.
+            if(taken!=null) {
+                val local=Instant.ofEpochMilli(taken).atZone(ZoneId.systemDefault())
+                setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL,local.format(originalDate))
+                setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL,local.format(originalOffset))
+            }
             saveAttributes()
         }
         check(ExifInterface(temp).getAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION)==tag) {
@@ -49,7 +62,7 @@ internal fun Collection.develop(bytes:ByteArray,width:Int,sim:Simulation,key:Str
         val hash=temp.inputStream().use { transfer(it,null,temp.length()) }
         if(privatePhoto) privacy.change(setOf(hash),true)
         val name=(1+hash.take(7).toInt(16)%9999).toString().padStart(4,'0')
-        val entry=Entry("DCIM/PICT$name.JPG",hash,temp.length(),System.currentTimeMillis())
+        val entry=Entry("DCIM/PICT$name.JPG",hash,temp.length(),taken ?: System.currentTimeMillis())
         val item=Item(entry,source="developed:"+key.toByteArray().sha256())
         return store(item,hash,null,active) { temp.inputStream() }
     } finally { temp.delete() }

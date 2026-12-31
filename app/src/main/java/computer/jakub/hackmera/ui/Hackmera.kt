@@ -186,7 +186,7 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
     hub.problem?.let {
         AlertDialog(onDismissRequest={ hub.problem=null },title={Title("Check before continuing")},
             text={Copy(it)},confirmButton={TextButton(onClick={hub.problem=null}) { Text("Close") }})
-    }
+    } ?: GallerySyncDialog(hub)
 }
 
 @Composable fun Brand() {

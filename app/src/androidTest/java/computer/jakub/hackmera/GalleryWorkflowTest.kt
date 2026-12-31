@@ -1,13 +1,20 @@
 package computer.jakub.hackmera
 
 import android.app.Application
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import android.database.Cursor
+import android.database.sqlite.SQLiteFullException
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.net.Uri
+import android.provider.MediaStore.MediaColumns
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -22,6 +29,7 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.media.*
@@ -56,8 +64,10 @@ class GalleryWorkflowTest {
     @get:Rule val test=createComposeRule()
     private val preferences=mutableSetOf<String>()
     private val prefix=UUID.randomUUID().toString()
+    private var isolatedGallery:ContentResolver?=null
     private val app=object:Application() {
         init { attachBaseContext(context) }
+        override fun getContentResolver()=isolatedGallery ?: super.getContentResolver()
         override fun getNoBackupFilesDir():File=folder.root
         override fun getSharedPreferences(name:String,mode:Int):SharedPreferences {
             preferences+=prefix+name
@@ -143,6 +153,91 @@ class GalleryWorkflowTest {
 
     private fun waitFor(matcher:SemanticsMatcher) {
         test.waitUntil(10000) { test.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    // Keep every gallery request inside the fixture, including retries and separate copies.
+    private class TestGallery:ContentProvider() {
+        val attempts=java.util.concurrent.CopyOnWriteArrayList<String>()
+        override fun onCreate()=true
+        override fun getType(uri:Uri)="image/jpeg"
+        override fun query(uri:Uri,projection:Array<out String>?,selection:String?,
+                           selectionArgs:Array<out String>?,sortOrder:String?):Cursor=error("Unexpected query")
+        override fun insert(uri:Uri,values:ContentValues?):Uri {
+            attempts.add(checkNotNull(values?.getAsString(MediaColumns.DISPLAY_NAME)))
+            throw SQLiteFullException("Synthetic write refused")
+        }
+        override fun delete(uri:Uri,selection:String?,selectionArgs:Array<out String>?):Int=error("Unexpected delete")
+        override fun update(uri:Uri,values:ContentValues?,selection:String?,selectionArgs:Array<out String>?):Int=
+            error("Unexpected update")
+    }
+
+    @android.annotation.TargetApi(29)
+    private fun startGallerySync(gallery:TestGallery) {
+        isolatedGallery=ContentResolver.wrap(gallery)
+        test.setContent {
+            hub=viewModel<Hub> { Hub(app) }
+            Hackmera(hub)
+        }
+        test.waitUntil(10000) { hub.phone.size==1 }
+        test.onNodeWithText("Settings").performClick()
+        test.onNodeWithText("Show in phone gallery").performScrollTo().assertIsOff().performClick()
+        waitFor(hasText("Phone gallery sync"))
+    }
+
+    @SdkSuppress(minSdkVersion=29)
+    @Test fun phoneGalleryFailureExplainsTheFileAndCanBeReopenedAndRetried() {
+        fixture(2,imports=1)
+        val gallery=TestGallery()
+        startGallerySync(gallery)
+        val failure=test.runOnIdle { hub.galleryFailures.single() }
+        val name=failure.item.file.name
+        assertEquals(listOf(name),gallery.attempts)
+        assertEquals(GalleryIssue.FULL.describe(failure.item),failure)
+        test.onNode(hasText(name) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        waitFor(hasContentDescription("Preview of $name"))
+        test.onNodeWithText(failure.reason).assertExists()
+        test.onNodeWithText(failure.remedy).performScrollTo().assertIsDisplayed()
+        test.onNodeWithText("Synthetic write refused",substring=true).assertDoesNotExist()
+        test.onNodeWithText("Save separate copy").assertDoesNotExist()
+        test.onNodeWithText("Close").performClick()
+        // A new file arriving after the failure must not be added by Retry.
+        library.import(card.items().single { it.file.name!=name })
+        test.onNodeWithText("Gallery").performClick()
+        test.onNodeWithText("Settings").performClick()
+        test.onNodeWithText("Review sync issues").performScrollTo().performClick()
+        test.onNodeWithText("Retry").performClick()
+        test.waitUntil(10000) { gallery.attempts.size>=2 && hub.busy==null }
+        assertEquals(listOf(name,name),gallery.attempts)
+        waitFor(hasText("Phone gallery sync"))
+        test.onNodeWithText("Close").performClick()
+        test.onNodeWithText("Show in phone gallery").performScrollTo().assertIsOn().performClick()
+        test.onNodeWithText("Review sync issues").assertDoesNotExist()
+    }
+
+    @SdkSuppress(minSdkVersion=29)
+    @Test fun phoneGalleryConflictKeepsPrivatePreviewsHiddenAndExplainsSeparateCopy() {
+        fixture(1)
+        val photo=library.scan().single()
+        val receipt=File(checkNotNull(photo.local).parentFile,"public")
+        receipt.writeText("invalid")
+        library.privacy.change(setOf(photo.digest),true)
+        app.getSharedPreferences("workshop",Context.MODE_PRIVATE).edit().putBoolean("nsfwGallery",true).apply()
+        val gallery=TestGallery()
+        startGallerySync(gallery)
+        test.onNodeWithContentDescription("Preview hidden").assertExists()
+        test.onNodeWithContentDescription("Preview of "+photo.file.name).assertDoesNotExist()
+        val separate=test.onNodeWithText("Save separate copy")
+        separate.performScrollTo().performClick()
+        test.onNodeWithText("Save a separate copy?").assertIsDisplayed()
+        test.onNodeWithText("This photo is marked NSFW.").assertExists()
+        test.onNodeWithText("Cancel").performClick()
+        assertTrue(gallery.attempts.isEmpty())
+        separate.performScrollTo().performClick()
+        test.onNodeWithText("Save copy").performClick()
+        test.waitUntil(10000) { gallery.attempts.isNotEmpty() && hub.busy==null }
+        assertEquals(listOf(photo.file.name),gallery.attempts)
+        assertEquals("invalid",receipt.readText())
+        assertEquals(photo.digest,library.scan().single().digest)
     }
 
     @Test fun matchingPhonePhotosHaveNoCopyToCameraActionInViewerOrBatch() {

@@ -316,36 +316,78 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 photos.rescan { items ->
                     rotations.migrate(items)
                     showPhone(items)
-                    // Never start a full sync just to change folders. Only
-                    // move previous exports while sharing is still enabled.
-                    if(galleryPublic && !prefs.getBoolean("hackmeraFoldersMigrated",false)) {
-                        var unchanged=0
-                        for(item in items) {
-                            currentCoroutineContext().ensureActive()
-                            if(!galleryPublic) break
-                            if(!item.rollEligible || !item.hasSharedReceipt() || !canPublish(item)) continue
-                            try {
-                                synchronized(rollLock) {
-                                    moveGalleryCopy(app,item) { galleryPublic && canPublish(item) }
-                                }
-                            } catch(e:CancellationException) { throw e }
-                            catch(_:Exception) { unchanged++ }
-                        }
-                        if(galleryPublic) {
-                            prefs.edit().putBoolean("hackmeraFoldersMigrated",true).apply()
-                            if(unchanged>0) note("Some gallery copies couldn’t be verified and stayed in their current folders.")
-                        }
+                    if(galleryPublic && android.os.Build.VERSION.SDK_INT>=29) {
+                        resumeGalleryIssues(items)
+                        if(!prefs.getBoolean("hackmeraDatesMigrated",false) ||
+                            !prefs.getBoolean("hackmeraFoldersMigrated",false)) repairGalleryDates(items)
                     }
                 }
             }
         }
     }
+    private val galleryNotes=app.getSharedPreferences("gallery-issues",Context.MODE_PRIVATE)
+    internal var galleryFailures by mutableStateOf(emptyList<GalleryFailure>())
+        private set
+    internal var showGalleryFailures by mutableStateOf(false)
+    internal val legacyGalleryOptIn get()=!wholeGallery
+
+    private fun resumeGalleryIssues(items:List<Item>)=synchronized(rollLock) {
+        val notes=galleryNotes.all
+        galleryFailures=items.distinctBy { it.digest }.mapNotNull { item ->
+            val code=notes[item.digest] ?: return@mapNotNull null
+            GalleryIssue.entries.firstOrNull { it.name==code }?.takeIf { canPublish(item) }?.describe(item)
+        }
+    }
+
+    private fun galleryResult(item:Item,issue:GalleryIssue?)=synchronized(rollLock) {
+        val old=galleryFailures.firstOrNull { it.item.digest==item.digest }
+        if(issue==null && old==null) return@synchronized
+        val others=galleryFailures.filterNot { it.item.digest==item.digest }
+        if(issue==null || !galleryPublic) {
+            galleryNotes.edit().remove(item.digest).apply()
+            galleryFailures=others
+        } else {
+            galleryNotes.edit().putString(item.digest,issue.name).apply()
+            galleryFailures=others+issue.describe(item)
+        }
+    }
+
+    // Migrate only already-published rows. In particular, never recreate an
+    // external deletion on launch. Historical copies can outlive a private
+    // deletion, so correct their dates without moving or republishing them.
+    private suspend fun repairGalleryDates(items:List<Item>) {
+        val wasPending=earlierImportsPending && wholeGallery
+        val move=!prefs.getBoolean("hackmeraFoldersMigrated",false)
+        val active=items.mapTo(hashSetOf()) { it.key }
+        for(item in items+deleted.map { it.item }) {
+            currentCoroutineContext().ensureActive()
+            if(!galleryPublic) return
+            if(!item.rollEligible || !item.hasSharedReceipt() || !canPublish(item)) continue
+            val tracked=item.key in active && item.local?.parentFile?.parentFile==photos.folder
+            synchronized(rollLock) {
+                try {
+                    if(tracked && skipTrashed(item)) return@synchronized
+                    moveGalleryCopy(app,item,move && tracked) { galleryPublic && canPublish(item) }
+                } catch(e:CancellationException) { throw e }
+                catch(e:Exception) {
+                    if(tracked) galleryResult(item,e.galleryIssue())
+                }
+            }
+        }
+        if(galleryPublic) {
+            prefs.edit().putBoolean("hackmeraFoldersMigrated",true).putBoolean("hackmeraDatesMigrated",true).apply()
+            if(wasPending && galleryFailures.isNotEmpty()) showGalleryFailures=true
+        }
+    }
+
     internal var oldRawCopies by mutableStateOf(false)
         private set
     private suspend fun showPhone(items:List<Item>) {
         val hasOldRaws=items.any { it.type==MediaType.RAW && it.hasSharedReceipt() }
         val bin=photos.recentlyDeleted()
         withContext(Dispatchers.Main.immediate) { phone=items;deleted=bin;oldRawCopies=hasOldRaws }
+        galleryFailures.filter { failure -> items.none { it.digest==failure.item.digest } }
+            .forEach { galleryResult(it.item,null) }
     }
     // A storage error must not interrupt a camera or firmware check. Photos
     // with an unknown privacy state stay covered and cannot be published.
@@ -454,15 +496,94 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     private fun rollFailure() {
         earlierImportsPending=true
         prefs.edit().putBoolean("galleryIncludesExisting",wholeGallery).putBoolean("galleryBackfilled",false).apply()
-        note("Phone gallery sync incomplete. Check your gallery and retry in Settings.")
+        note("Some copies need attention. Open Settings → Phone gallery to review them.")
     }
 
-    private fun syncOne(item:Item):Uri?=synchronized(rollLock) {
-        if(!galleryPublic || !item.rollEligible || !canPublish(item) || item.local?.isFile!=true) return null
-        val owner=phone.firstOrNull {
-            it.digest==item.digest && it.rollEligible && it.local?.isFile==true && it.hasSharedReceipt()
-        } ?: item
-        syncRollItem(app,owner,rotation(owner.rotationKey)) { galleryPublic && canPublish(owner) }
+    private fun skipTrashed(item:Item):Boolean {
+        val key="trash:"+item.digest
+        if(item.hasSharedReceipt() && item.galleryInTrash(app)) {
+            if(galleryNotes.getBoolean(key,false)) return true
+            throw GalleryException(GalleryIssue.TRASH)
+        }
+        if(galleryNotes.contains(key)) galleryNotes.edit().remove(key).apply()
+        return false
+    }
+
+    private fun syncOne(item:Item,separate:Boolean=false,explicit:Boolean=false):Uri?=synchronized(rollLock) {
+        if(!galleryPublic || !item.rollEligible || !canPublish(item)) return null
+        var target=item
+        try {
+            val candidates=(phone.asSequence()+item).filter {
+                it.digest==item.digest && it.rollEligible && it.local?.isFile==true && it.hasSharedReceipt()
+            }.distinctBy { it.local }.toList()
+            val owner=if(candidates.size>1) candidates.firstOrNull { it.hasGalleryRow(app) } ?: item
+                else candidates.firstOrNull() ?: item
+            target=owner
+            val allowed={ galleryPublic && canPublish(owner) }
+            if(owner.local?.isFile!=true) throw GalleryException(GalleryIssue.READ)
+            val turns=rotation(owner.rotationKey)
+            val result=when {
+                separate -> {
+                    val uri=expose(app,owner,turns,roll=true,separate=true,allowed=allowed)
+                    // The user explicitly chose to leave earlier copies alone.
+                    // Disconnect obsolete links only after the new copy is verified.
+                    for(receipt in owner.galleryReceipts(checkNotNull(owner.local.parentFile))) {
+                        if(receipt.isFile && receipt.name!=(if(turns==0 || owner.type==MediaType.VIDEO) "public" else "public-$turns"))
+                            check(receipt.delete())
+                    }
+                    galleryNotes.edit().remove("trash:"+owner.digest).apply()
+                    uri
+                }
+                skipTrashed(owner) -> if(explicit) throw GalleryException(GalleryIssue.TRASH) else null
+                else -> syncRollItem(app,owner,turns,allowed)
+            }
+            galleryResult(owner,null)
+            result
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) {
+            galleryResult(target,e.galleryIssue())
+            throw e
+        }
+    }
+
+    private fun finishGalleryReview() {
+        showGalleryFailures=galleryFailures.isNotEmpty()
+        if(wholeGallery && galleryPublic) {
+            earlierImportsPending=showGalleryFailures
+            prefs.edit().putBoolean("galleryBackfilled",!showGalleryFailures).apply()
+        }
+    }
+
+    internal fun keepGalleryCopyInTrash(failure:GalleryFailure) {
+        if(!galleryPublic || !failure.inTrash || failure !in galleryFailures || busy!=null) return
+        galleryNotes.edit().putBoolean("trash:"+failure.item.digest,true).apply()
+        galleryResult(failure.item,null)
+        finishGalleryReview()
+    }
+
+    internal fun saveSeparateGalleryCopy(failure:GalleryFailure) {
+        if(!failure.canSaveSeparate || failure !in galleryFailures) return
+        resolveGalleryFailures(listOf(failure),separate=true)
+    }
+
+    internal fun retryGalleryFailures()=resolveGalleryFailures(galleryFailures,separate=false)
+    private fun resolveGalleryFailures(request:List<GalleryFailure>,separate:Boolean) {
+        if(!galleryPublic || request.isEmpty() || busy!=null) return
+        runTask("Updating phone gallery",{
+            val current=photos.scan(migrate=false)
+            request.forEachIndexed { index,failure ->
+                currentCoroutineContext().ensureActive()
+                val item=current.firstOrNull { it.key==failure.item.key }
+                if(item==null || !canPublish(item)) galleryResult(failure.item,null)
+                else try { syncOne(item,separate) }
+                catch(e:CancellationException) { throw e }
+                catch(_:Exception) { /* syncOne recorded this file’s issue. */ }
+                progress=(index+1f)/request.size
+            }
+        }) {
+            finishGalleryReview()
+            if(!showGalleryFailures) note(if(separate) "Separate copy saved." else "Phone gallery updated.")
+        }
     }
 
     private suspend fun syncRoll(items:List<Item>,report:Boolean=false,prior:Boolean=false):Int {
@@ -690,15 +811,21 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     fun publishMedia(items: List<Item>,open:(Uri)->Unit={}) {
         if(items.isEmpty()) return
         runTask("Sending to phone gallery", {
-            items.map { item ->
+            items.mapNotNull { item ->
                 currentCoroutineContext().ensureActive()
                 synchronized(rollLock) {
-                    if(galleryPublic && item.rollEligible) checkNotNull(syncOne(item))
-                    else expose(app,item,rotation(item.rotationKey)) { canPublish(item) }
+                    if(galleryPublic && item.rollEligible) try { syncOne(item,explicit=true) }
+                    catch(e:CancellationException) { throw e }
+                    catch(_:Exception) { null } // syncOne recorded this file’s issue.
+                    else try { expose(app,item,rotation(item.rotationKey)) { canPublish(item) } }
+                    catch(e:GalleryException) { error(e.issue.reason+" "+e.issue.remedy) }
                 }
             }
         }) { uris ->
-            if(uris.size==1) open(uris.single())
+            if(uris.size!=items.size) {
+                if(galleryFailures.isNotEmpty()) showGalleryFailures=true
+                else problem="This photo stays private. Review the NSFW option in Settings."
+            } else if(uris.size==1) open(uris.single())
             else note("Copies saved to your phone gallery. Private originals are still here.")
         }
     }
@@ -787,9 +914,16 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         require(type==MediaType.RAW) { "Choose a Charmera RAW photo to edit." }
         require(file.size<=Raw.MAX) { "Unexpected size for ${file.name}." }
         val limit=file.size.takeIf { it>0 }?.toInt() ?: Raw.MAX
-        val (raw,key)=readImage { Raw.decode(it.prefix(limit+1)) }
+        var capturedAt=file.modified.takeIf { it>0 }
+        val (raw,key)=readImage {
+            val bytes=it.prefix(limit+1)
+            if(file.ext=="DNG") runCatching {
+                androidx.exifinterface.media.ExifInterface(bytes.inputStream()).captureMillis()
+            }.getOrNull()?.let { time -> capturedAt=time }
+            Raw.decode(bytes)
+        }
         card?.let { photos.privacy.imported(it,key.removePrefix("original:")) }
-        return raw.studioFrame(file.name,key,detail,partnerRotation(candidates))
+        return raw.studioFrame(file.name,key,detail,partnerRotation(candidates),capturedAt)
     }
     fun preview(item:Item,candidates:List<Item> = phone,done:()->Unit) {
         val detail=settings.detail
@@ -834,7 +968,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 val marked=checkNotNull(framePrivacy(raw)) { "Check this photo’s privacy before developing it." }
                 check(copies.size==1 || !marked) { "Open private photos individually." }
                 val bytes=StudioExport(StudioFormat.JPEG,simulation,raw,angle).encode()
-                val copy=photos.develop(bytes,raw.width,simulation,raw.rotationKey,marked) { job.ensureActive() }
+                val copy=photos.develop(bytes,raw.width,simulation,raw.rotationKey,marked,raw.capturedAt) { job.ensureActive() }
                 progress=(i+1f)/copies.size
                 copy
             }
@@ -982,16 +1116,20 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         earlierImportsPending=show
         prefs.edit().putBoolean("public",show).putBoolean("galleryIncludesExisting",show)
             .putBoolean("galleryBackfilled",false).apply()
-        if(!show) return
+        showGalleryFailures=false
+        if(!show) {
+            galleryFailures.forEach { galleryResult(it.item,null) }
+            return
+        }
         runTask("Updating phone gallery",{
             photos.privacy.load()
-            syncRoll(photos.scan(migrate=false),report=true)
-        }) { failed ->
-            if(failed==0) {
-                earlierImportsPending=false
-                prefs.edit().putBoolean("galleryBackfilled",true).putBoolean("hackmeraFoldersMigrated",true).apply()
-            } else problem="Couldn’t sync $failed "+(if(failed==1)"file." else "files.")+
-                " Check your phone gallery and retry in Settings. Your originals are safe."
+            val items=photos.scan(migrate=false)
+            val eligible=items.filter { canPublish(it) }.mapTo(hashSetOf()) { it.digest }
+            galleryFailures.filter { it.item.digest !in eligible }.forEach { galleryResult(it.item,null) }
+            syncRoll(items,report=true)
+        }) {
+            finishGalleryReview()
+            if(galleryFailures.isEmpty()) prefs.edit().putBoolean("hackmeraFoldersMigrated",true).apply()
         }
     }
     fun updateSettings(value: Preferences) { settings=value }

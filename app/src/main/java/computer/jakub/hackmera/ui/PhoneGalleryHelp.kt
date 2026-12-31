@@ -32,6 +32,9 @@ import computer.jakub.hackmera.Hub
             Copy("3. Under Customize by app, choose Hackmera → Show all if listed.")
             Copy("Can’t find those controls? Open a photo stack and tap ⋮ next to the thumbnails → Manage settings.")
             Copy("Look under the date the photo was taken. These controls don’t turn on cloud backup.")
+            Text("If a date still looks wrong",style=MaterialTheme.typography.titleSmall)
+            Copy("Google Photos groups shots taken before 04:00 with the previous day. An older backup can also show the import date.")
+            Copy("Check the shot time in Hackmera. For a backed-up photo, swipe up in Google Photos, tap the pencil beside the date, correct it and tap Save.")
         }},
         confirmButton={Button(onClick={open=false}) { Text("Got it") }})
 }
