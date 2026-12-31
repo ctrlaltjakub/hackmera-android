@@ -6,14 +6,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
+import android.os.storage.StorageManager
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.core.net.toUri
 import computer.jakub.hackmera.BuildConfig
 import java.io.File
 import java.security.MessageDigest
@@ -67,8 +69,11 @@ internal class AppUpdates(
     fun check() {
         if(state.development || state.busy) return
         state=state.copy(checking=true,error=null)
-        prefs.edit().putString("version",state.installed)
-            .putLong("attempt",System.currentTimeMillis()).remove("checked").apply()
+        prefs.edit {
+            putString("version",state.installed)
+            putLong("attempt",System.currentTimeMillis())
+            remove("checked")
+        }
         scope.launch {
             try {
                 val latest=withContext(Dispatchers.IO) {
@@ -76,7 +81,10 @@ internal class AppUpdates(
                     ReleaseFeed.latest()
                 }
                 val offer=latest.takeIf { ReleaseFeed.isNewer(it.version,state.installed) }
-                prefs.edit().putString("offer",offer?.saved()).putString("checked",state.installed).apply()
+                prefs.edit {
+                    putString("offer",offer?.saved())
+                    putString("checked",state.installed)
+                }
                 state=state.copy(available=offer,checking=false,checked=true)
             } catch(e:CancellationException) { throw e }
             catch(e:Exception) {
@@ -102,7 +110,10 @@ internal class AppUpdates(
                     // verified private copy. Always recheck after leaving the app.
                     if(!matches(offer)) {
                         apk.delete()
-                        if(directory.usableSpace<offer.size+2_000_000L) throw NoSpace()
+                        val storage=app.getSystemService(StorageManager::class.java)
+                        val space=runCatching { requireNotNull(storage).getAllocatableBytes(storage.getUuidForPath(directory)) }
+                            .getOrElse { android.os.StatFs(directory.path).availableBytes }
+                        if(space<offer.size+2_000_000L) throw NoSpace()
                         val parent=currentCoroutineContext()
                         ReleaseFeed.download(offer,apk) { percent ->
                             parent.ensureActive()
@@ -145,10 +156,9 @@ internal class AppUpdates(
     @Suppress("DEPRECATION")
     private fun verifiedPackage(expected:String):Boolean {
         val pm=app.packageManager
-        val sdk=Build.VERSION.SDK_INT
-        val flags=if(sdk>=28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val flags=if(Build.VERSION.SDK_INT>=28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
         fun PackageInfo.identity():ApkIdentity {
-            val signers=if(sdk>=28) signingInfo?.apkContentsSigners else signatures
+            val signers=if(Build.VERSION.SDK_INT>=28) signingInfo?.apkContentsSigners else signatures
             val fingerprints=signers.orEmpty().map {
                 MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).toHexString()
             }.toSet()
@@ -157,7 +167,7 @@ internal class AppUpdates(
         }
         val installed=pm.getPackageInfo(app.packageName,flags)
         val candidate=pm.getPackageArchiveInfo(apk.path,flags) ?: return false
-        return acceptsUpdate(installed.identity(),candidate.identity(),expected,sdk)
+        return acceptsUpdate(installed.identity(),candidate.identity(),expected,Build.VERSION.SDK_INT)
     }
 
     @Suppress("DEPRECATION")
@@ -171,7 +181,7 @@ internal class AppUpdates(
         try {
             if(!app.packageManager.canRequestPackageInstalls()) {
                 state=state.copy(progress=null,waitingForPermission=true)
-                start(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+app.packageName)),true)
+                start(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,("package:"+app.packageName).toUri()),true)
             } else {
                 val uri=FileProvider.getUriForFile(app,app.packageName+".share",apk)
                 state=state.copy(progress=null,installing=true)
