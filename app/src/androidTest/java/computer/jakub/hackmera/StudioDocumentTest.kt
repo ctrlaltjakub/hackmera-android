@@ -1,6 +1,7 @@
 package computer.jakub.hackmera
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -113,6 +114,60 @@ import java.nio.ByteOrder
         completed()
         assertTrue(json.readText().startsWith("{"))
         assertEquals(current,Recipe.read(json.readBytes()))
+    }
+
+    @Test fun returningFromSavePickerWithAnOfflineCameraStillExportsTheChosenFilm() {
+        val prefs=app.getSharedPreferences("workshop",Context.MODE_PRIVATE)
+        val original=prefs.getString("uri",null)
+        val paused=if(prefs.contains("paused")) prefs.getBoolean("paused",false) else null
+        val offline="content://computer.jakub.hackmera.test.offline/tree/CAFE-0000%3A"
+        try {
+            prefs.edit().putString("uri",offline).putBoolean("paused",false).apply()
+            open()
+        } finally {
+            prefs.edit().putString("uri",original).apply {
+                if(paused==null) remove("paused") else putBoolean("paused",paused)
+            }.apply()
+        }
+        val film=test.runOnIdle {
+            assertEquals(offline,hub.saved)
+            hub.observing(true)
+            hub.resumed=true
+            hub.library.first()
+        }
+        completed()
+        test.onNodeWithContentDescription("Library").performClick()
+        test.onNodeWithContentDescription("More options for ${film.name}").performScrollTo().performClick()
+        test.onNodeWithText("Export PNG").performClick()
+        val destination=folder.newFile("offline.png")
+        test.runOnIdle { hub.observing(false) }
+        test.runOnIdle {
+            // MainActivity.onStart runs before the picker result. No background
+            // scan may claim the main task slot in the middle of this handoff.
+            hub.observing(true)
+            assertNull(hub.busy)
+            picker.finish(destination)
+            hub.resumed=true
+        }
+        completed()
+        assertEquals(film,Recipe.read(destination.readBytes()))
+        // A delayed result can also arrive after resume, including when
+        // Android rebuilds the picker registration after rotation.
+        test.onNodeWithContentDescription("More options for ${film.name}").performClick()
+        test.onNodeWithText("Back up as JSON").performClick()
+        val json=folder.newFile("offline.json")
+        test.runOnIdle { hub.observing(false) }
+        test.runOnIdle {
+            hub.observing(true)
+            hub.resumed=true
+            hub.refreshUsb()
+        }
+        test.runOnIdle {
+            assertNull(hub.busy)
+            picker.finish(json)
+        }
+        completed()
+        assertEquals(film,Recipe.read(json.readBytes()))
     }
 
     @Test fun rawPickerRejectsARenamedJpegAndKeepsTheReviewedFrame() {

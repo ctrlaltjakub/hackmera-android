@@ -62,11 +62,13 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        hub.resumed=true
         hub.appUpdates.resume { intent, permission ->
             if(permission) grantInstalls.launch(intent) else installApk.launch(intent)
         }
     }
     override fun onPause() {
+        hub.resumed=false
         hub.appUpdates.pause()
         super.onPause()
     }

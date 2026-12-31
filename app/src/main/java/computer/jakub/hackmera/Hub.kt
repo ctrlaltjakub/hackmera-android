@@ -27,6 +27,8 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     val live=LiveUsb(app,viewModelScope,trace::live,trace::probe)
     internal val startup=StartupLab(app,viewModelScope,live.permissionAction)
     private var foreground by mutableStateOf(false)
+    internal var resumed by mutableStateOf(false)
+    private var deferredRead:Job?=null
     private var preparingInstall:Job?=null
     // MainActivity can still receive volume broadcasts while covered by the
     // simulator. Keep detach bookkeeping, but defer new work until we return.
@@ -46,6 +48,9 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         if(on) previewing=false
         foreground=on
         if(on) refreshUsb() else {
+            resumed=false
+            deferredRead?.cancel()
+            deferredRead=null
             removalCheck?.cancel()
             if(preparingInstall?.isActive==true) {
                 preparingInstall?.cancel()
@@ -1332,9 +1337,20 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             installWatch.awaitRemoval { withContext(Dispatchers.IO) { InstallConnection.removal(app) } }
         }
         if ((detached || ejected || state.reopen) && (card!=null || opening!=null)) disconnect(false)
-        if(previewing || detached || ejected || startup.count>0) return
+        if(!foreground || previewing || detached || ejected || startup.count>0) return
         if(card==null && busy==null && connectionJob?.isActive!=true) {
             val previous=folders.automatic(saved,paused,remoteOnly=remotes>0 && !connected) ?: return
+            // Android can deliver the file picker's result between onStart and
+            // onResume. A speculative read of a remembered (even offline) card
+            // would take the task slot before the chosen file can be written.
+            if(!resumed || studioExport!=null) {
+                if(deferredRead?.isActive!=true) deferredRead=viewModelScope.launch {
+                    snapshotFlow { resumed && studioExport==null && busy==null }.first { it }
+                    // Recheck the drive and permissions in case either changed.
+                    refreshUsb()
+                }
+                return
+            }
             connect(Uri.parse(previous),automatic=true)
         }
     }
