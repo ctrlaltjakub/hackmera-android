@@ -25,7 +25,7 @@ import org.junit.runner.RunWith
         test.onNodeWithContentDescription("About Hackmera").performClick()
         test.onNodeWithText("Android ${BuildConfig.VERSION_NAME}").assertExists()
         test.onNodeWithText("Included card software · ${HybridKit.VERSION}").assertExists()
-        for(text in listOf("Risk of permanent damage","Your files and privacy","Simply 9 · Obsidiportal"))
+        for(text in listOf("Risk of permanent damage","Your files and privacy","hackmera.jakub.computer","Simply 9 · Obsidiportal"))
             test.onNodeWithText(text).performScrollTo().assertIsDisplayed()
         for(name in listOf("Hackmera · PolyForm","Original imaging code","Camera extension","Charmera EX and Film Mods",
                             "Monocypher","AndroidX and Kotlin")) {

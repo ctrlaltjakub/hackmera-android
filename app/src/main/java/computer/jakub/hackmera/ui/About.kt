@@ -69,6 +69,7 @@ private val notices=listOf(
         Panel {
             Title("Project and credits")
             SupportButton()
+            LineAction(Mark.Info,"hackmera.jakub.computer") { open("https://hackmera.jakub.computer/") }
             LineAction(Mark.Info,"Android source on GitHub") { open("https://github.com/ctrlaltjakub/hackmera-android") }
             LineAction(Mark.Info,"Firmware source on GitHub") { open("https://github.com/ctrlaltjakub/hackmera-firmware") }
             manual?.let { SelectionContainer { Copy("Copy this link to your browser.\n$it") } }

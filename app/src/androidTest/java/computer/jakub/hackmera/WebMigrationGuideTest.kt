@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
     @Test fun requiresPreviousStartupAndExplainsCleanupWithoutOfferingAWrite() {
         test.setContent { Theme { Page { WebMigrationGuide() } } }
         for(text in listOf("already saw Startup Mode","don’t restart or remove files","Back up the card",
-            "charmera.jakub.computer","Link camera","If the installer stays on the card, stop",
+            "hackmera.jakub.computer/browser","Run locally","Link camera","If the installer stays on the card, stop",
             "choose Update to check the hardware"))
             test.onNodeWithText(text,substring=true).performScrollTo().assertIsDisplayed()
         test.onAllNodes(hasClickAction()).assertCountEquals(0)
