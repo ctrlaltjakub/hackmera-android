@@ -1,6 +1,8 @@
+<img src="art/hackmera.svg" width="264" alt="Hackmera pixel camera">
+
 # Hackmera for Android
 
-**[Download the Android app (.apk)](https://github.com/ctrlaltjakub/hackmera-android/releases/download/0.1.0-alpha12/Hackmera-0.1.0-alpha12.apk)** · Android 8 or later · [Verify the download](docs/RELEASE.md#verify-the-apk) · [All releases](https://github.com/ctrlaltjakub/hackmera-android/releases)
+**[Download the Android app (.apk)](https://github.com/ctrlaltjakub/hackmera-android/releases/download/0.1.0-alpha13/Hackmera-0.1.0-alpha13.apk)** · Android 8 or later · [Verify the download](docs/RELEASE.md#verify-the-apk) · [All releases](https://github.com/ctrlaltjakub/hackmera-android/releases)
 
 Hackmera is an Android app for the Kodak Charmera. Browse photos and videos over USB-C, back up your card and design film simulations without changing the camera. Develop existing Charmera RAW files on your phone. The [optional camera update](#camera-software) adds full-sensor RAW capture, more natural JPEG processing and on-camera film simulations.
 

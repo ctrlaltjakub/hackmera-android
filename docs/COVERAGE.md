@@ -1,5 +1,11 @@
 # Port and verification checklist
 
+## Alpha13 app icon
+
+We installed the signed alpha13 APK over alpha12 on an Android 16 emulator. The original installation date stayed the same. The app drawer showed the pixel lens and tapping it opened Hackmera. We also previewed the colour and monochrome artwork with circular, rounded and square masks. Individual launchers can crop or tint the artwork differently.
+
+Run `node tools/mark.mjs` with Node 22 or later to regenerate the artwork. Both launcher layers use the same lens pixels as the full camera logo.
+
 ## Alpha12 phone gallery checks
 
 The Android 16 [phone gallery tests](../app/src/androidTest/java/computer/jakub/hackmera/PhoneGalleryBackfillTest.kt) check that date repairs preserve the contents and Android media identifiers of existing JPEGs and videos. They cover a JPEG whose time zone offset crosses midnight, files dated by modification time and repeated sync. [Developed JPEG tests](../app/src/androidTest/java/computer/jakub/hackmera/DerivedGalleryTest.kt) check that the shot’s date survives reopening.

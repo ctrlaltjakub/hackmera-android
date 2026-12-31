@@ -9,9 +9,10 @@ function box(x,y,a,b,c,r=0) {
     if(Math.min(i,a-1-i)+Math.min(j,b-1-j)>=r)pix[j+y][i+x]=c
   }
 }
+const inDisc=(x,y,r)=>x*x+y*y < (r+.43)**2
 function dot(cx,cy,r,c) {
   for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++)
-    if(x*x+y*y < (r+.43)**2)pix[cy+y][cx+x]=c
+    if(inDisc(x,y,r))pix[cy+y][cx+x]=c
 }
 // Draw directly on the camera's half-resolution grid. A single square is
 // exactly 2 x 2 pixels on the LCD. No drop shadows or edge smoothing.
@@ -45,8 +46,9 @@ for(let y=11;y<=25;y++){
 }
 text(46,12,'1995',8)
 // One dark lens housing, a flat iris and a single square glint.
-dot(36,18,7,4);dot(36,18,5,6);dot(36,18,4,4);dot(36,18,2,5)
-box(34,16,2,2,8);box(37,19,1,1,7)
+const cx=36, cy=18, radius=7
+dot(cx,cy,radius,4);dot(cx,cy,5,6);dot(cx,cy,4,4);dot(cx,cy,2,5)
+box(cx-2,cy-2,2,2,8);box(cx+1,cy+1,1,1,7)
 const paths=colors.map((color,c)=>{
   let d=''
   for(let y=0;y<h;y++)for(let x=0;x<w;){
@@ -65,18 +67,17 @@ function chunk(kind,bytes) {
   const part=Buffer.concat([Buffer.from(kind),bytes])
   return Buffer.concat([int(bytes.length),part,int(crc32(part))])
 }
-function png(scale,square,mono=false,onInk=false,grid=pix){
-  const w=grid[0].length,h=grid.length
-  const width=square?108:w, height=square?108:h
+function png(scale,grid=pix,{mono=false,onInk=false}={}){
+  const width=grid[0].length, height=grid.length
   const lines=Array.from({length:height*scale},(_,j)=>{
     const row=Buffer.alloc(width*scale*4+1)
     for(let i=0;i<width*scale;i++){
-      const y=Math.floor(j/scale)-Math.floor((height-h)/2)
-      const x=Math.floor(i/scale)-(width-w)/2
-      const color=grid[y]?.[x]||0
+      const y=Math.floor(j/scale)
+      const x=Math.floor(i/scale)
+      const color=grid[y][x]
       // Top keys need their own silhouette when the outline and background match.
       const n=onInk && y<2 && color===4?8:color
-      const alpha=[0,255,255,115,0,60,158,230,255,200]
+      const alpha=[0,255,255,115,0,85,215,230,255,200]
       row.writeUInt32BE(mono ? 0xffffff00+alpha[n] : parseInt(colors[n],16),1+4*i)
     }
     return row
@@ -85,10 +86,17 @@ function png(scale,square,mono=false,onInk=false,grid=pix){
 }
 const dir='app/src/main/res/drawable-nodpi/'
 mkdirSync(dir,{recursive:true})
-writeFileSync('art/hackmera.png',png(8,false))
-writeFileSync(dir+'hackmera.png',png(8,false,false,true))
-writeFileSync(dir+'launcher_face.png',png(6,true,false,true))
-writeFileSync(dir+'launcher_mono.png',png(6,true,true,true))
+writeFileSync('art/hackmera.png',png(8))
+writeFileSync(dir+'hackmera.png',png(8,pix,{onInk:true}))
+// Android shows the middle 72 of 108 dp. Centre the lens in a 19-pixel
+// tile to keep the blue ring inside the mask. Continue the housing colour
+// to the edges so square masks don't catch fragments of the stripes.
+const lens=Array.from({length:19},(_,j)=>Array.from({length:19},(_,i)=>{
+  const x=i-9, y=j-9
+  return inDisc(x,y,radius)?pix[cy+y][cx+x]:4
+}))
+writeFileSync(dir+'launcher_face.png',png(32,lens))
+writeFileSync(dir+'launcher_mono.png',png(32,lens,{mono:true}))
 
 // Rear silhouette uses the same mould, turned around. The app centres a
 // 30 by 15 LCD inside the 36 by 18 surround, leaving a narrow dark border.
@@ -120,5 +128,5 @@ for(let y=38;y<46;y++)for(let x=100;x<108;x++){
     ((x===102 || x===103) && y>=40 && y<=43) || ((x===104 || x===105) && y>=41 && y<=42))back[y][x]=1
 }
 writeFileSync('art/back.pixels',back.map(row=>row.map(n=>n.toString(16)).join('')).join('\n')+'\n')
-writeFileSync('art/back.png',png(4,false,false,false,back))
-writeFileSync(dir+'camera_back.png',png(1,false,false,false,back))
+writeFileSync('art/back.png',png(4,back))
+writeFileSync(dir+'camera_back.png',png(1,back))

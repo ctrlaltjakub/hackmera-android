@@ -1,4 +1,4 @@
-# Android preview 0.1.0-alpha12
+# Android preview 0.1.0-alpha13
 
 **You can try the gallery and film simulation editor without installing anything on the camera.** Android 8 or later is required. USB camera access needs a phone with USB host support, a data cable and permission to use the drive.
 
@@ -6,7 +6,11 @@ This Android preview includes the experimental 0.3.14-dev card extension. Updati
 
 **First installation or restoration can leave the camera unable to start.** The only intended hardware is SP140A with display ID 0x9109. A first installation can only verify these components after the internal rewrite. Even a camera with the intended components can fail. The [physical tests](COVERAGE.md#hybrid-program-preparation) include a supervised return to Kodak v008 and a successful Hackmera reinstall on the same previously modified camera. We have no first installation result for an untouched factory camera. A successful copy cannot prove startup or guarantee that a computer or card will be able to recover the camera.
 
-## New in alpha12
+## New in alpha13
+
+Android version code 14. The app icon shows a close-up of the pixel lens from the Hackmera logo. It also supports themed icons on compatible launchers. The full camera logo stays inside the app. No camera update is needed.
+
+## Earlier additions in alpha12
 
 Android version code 13. **No camera update is needed.**
 
@@ -73,7 +77,7 @@ The [Remote connection guide](../README.md#remote-control) waits for file transf
 
 ## Trying the app
 
-1. If you have the signed `Hackmera-0.1.0-alpha12.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
+1. If you have the signed `Hackmera-0.1.0-alpha13.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
 2. Open the app and explore the editor. Plug in a camera to try the gallery. Grant USB access and choose the camera drive if prompted.
 3. For testing, keep a separate copy of the media. Export anything important from private app storage before changing app builds. The release signature differs from a local debug build. Android will reject an in-place replacement signed with a different key. Uninstalling or clearing app storage deletes private copies, transfer receipts and saved settings. Finish pending transfers first.
 
@@ -83,7 +87,7 @@ From the same directory as the APK and its checksum file, run the following comm
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha12.apk
+"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha13.apk
 ```
 
 A valid signature alone does not identify the publisher. Compare the printed SHA-256 certificate fingerprint with the expected release fingerprint below.
@@ -105,7 +109,7 @@ The resulting `app/build/outputs/apk/release/app-release-unsigned.apk` needs a l
 For an independent check, use a sibling [hackmera-firmware](https://github.com/ctrlaltjakub/hackmera-firmware) checkout matching 0.3.14-dev. Follow **Verify the three Android package assets** in its `hybrid/README.md`. Run this from the matching Android source tree on Linux, using the signed APK.
 
 ```sh
-python3 tools/check-package.py Hackmera-0.1.0-alpha12.apk ../hackmera-firmware \
+python3 tools/check-package.py Hackmera-0.1.0-alpha13.apk ../hackmera-firmware \
   --build-tools "$ANDROID_HOME/build-tools/36.1.0" --signed
 ```
 
