@@ -1,4 +1,4 @@
-# Android preview 0.1.0-alpha10
+# Android preview 0.1.0-alpha11
 
 **You can try the gallery and film simulation editor without installing anything on the camera.** Android 8 or later is required. USB camera access needs a phone with USB host support, a data cable and permission to use the drive.
 
@@ -6,20 +6,22 @@ This Android preview includes the experimental 0.3.14-dev card extension. Updati
 
 **First installation or restoration can leave the camera unable to start.** The only intended hardware is SP140A with display ID 0x9109. A first installation can only verify these components after the internal rewrite. Even a camera with the intended components can fail. The [physical tests](COVERAGE.md#hybrid-program-preparation) include a supervised return to Kodak v008 and a successful Hackmera reinstall on the same previously modified camera. We have no first installation result for an untouched factory camera. A successful copy cannot prove startup or guarantee that a computer or card will be able to recover the camera.
 
-## New in alpha10
+## New in alpha11
 
-Install this APK over the signed alpha08 release. **No camera update is needed.** The app uses the same camera software as alpha08.
+You can install the signed alpha11 APK (Android version code 12) over alpha10. **No camera update is needed.**
+
+- On Android 10 or later, **Settings → Phone gallery → Show in phone gallery** syncs JPEGs to `Pictures/Hackmera` and videos to `Movies/Hackmera`. Developed JPEGs, rotations, deletions and restores still sync. RAW files stay private in Hackmera.
+- If sync is on when you upgrade, Hackmera moves synced copies from `DCIM/Camera` to the Hackmera folders. It moves only files it can verify against your current phone library. Turning sync off leaves existing gallery copies in place.
+- The update leaves old RAW copies in your phone gallery. If Hackmera has a record of sharing RAWs, you can tap **Remove old RAW copies** in **Phone gallery** and confirm the one-time cleanup. Before removing a gallery copy, Hackmera verifies the private original, confirms it created the copy and checks that the two files match byte for byte. Private originals stay in Hackmera.
+- In **Phone gallery**, tap **How to show photos in Google Photos** for help finding the Hackmera folder and checking which files appear in the main Photos view. Google Photos controls these settings. See the [phone gallery guide](../README.md#phone-gallery) for the steps.
+
+## Earlier additions in alpha10
 
 - **[Gallery](../README.md#camera-and-gallery)** combines the phone and camera timelines. A check means both have a verified copy. A camera icon marks files available only on the camera. Tap a date field to change the day, month or year. When deleting a shared shot, choose which copies to remove.
 - **Films** automatically imports camera simulations. Tap the film name to choose up to 16 simulations to keep on the camera. Use **⋮** to edit the name and icon, duplicate a film, export it or delete it. Tap **Sync to camera** in the yellow bar to send your selection and camera settings.
 - Open a RAW from either device to select the matching recorded film when available. Tap the film icon beside **Change RAW** to compare looks and **Develop** to save a JPEG to Gallery.
 - The remaining shot estimate shows **JPEG + RAW** when both formats are enabled. Settings explains why the startup sound is fixed.
-
-### Camera roll sync
-
-On Android 10 or later, **Settings → Sync to camera roll** adds photos and videos to your main phone gallery. This includes developed JPEGs and photos and videos imported from backups. RAW files are excluded. Existing RAW exports stay where they are. Other apps with permission may back up shared media online.
-
-If sharing was already on in alpha08, tap **Sync existing photos and videos** once to include earlier imports. Rotating, deleting or restoring photos in Hackmera also updates verified synced copies. Deleting a camera copy alone leaves the phone copy intact. Turning sync off keeps existing copies. See [phone gallery](../README.md#phone-gallery) for details.
+- **Sync to camera roll** added existing and new JPEGs and videos to `DCIM/Camera` on Android 10 or later. This included developed JPEGs and imports from backups. If you enabled sharing for new imports in alpha08, use **Sync existing photos and videos** to include earlier imports.
 
 ## Fixed in alpha08
 
@@ -64,7 +66,7 @@ The [Remote connection guide](../README.md#remote-control) waits for file transf
 
 ## Trying the app
 
-1. If you have the signed `Hackmera-0.1.0-alpha10.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
+1. If you have the signed `Hackmera-0.1.0-alpha11.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
 2. Open the app and explore the editor. Plug in a camera to try the gallery. Grant USB access and choose the camera drive if prompted.
 3. For testing, keep a separate copy of the media. Export anything important from private app storage before changing app builds. The release signature differs from a local debug build. Android will reject an in-place replacement signed with a different key. Uninstalling or clearing app storage deletes private copies, transfer receipts and saved settings. Finish pending transfers first.
 
@@ -73,8 +75,8 @@ The [Remote connection guide](../README.md#remote-control) waits for file transf
 From the same directory as the APK and its checksum file, run the following commands. Use Android SDK Build Tools 36.1.0 or a compatible version.
 
 ```sh
-sha256sum -c SHA256SUMS
-"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha10.apk
+sha256sum -c --ignore-missing SHA256SUMS
+"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha11.apk
 ```
 
 A valid signature alone does not identify the publisher. Compare the printed SHA-256 certificate fingerprint with the expected release fingerprint below.
@@ -96,7 +98,7 @@ The resulting `app/build/outputs/apk/release/app-release-unsigned.apk` needs a l
 For an independent check, use a sibling [hackmera-firmware](https://github.com/ctrlaltjakub/hackmera-firmware) checkout matching 0.3.14-dev. Follow **Verify the three Android package assets** in its `hybrid/README.md`. Run this from the matching Android source tree on Linux, using the signed APK.
 
 ```sh
-python3 tools/check-package.py Hackmera-0.1.0-alpha10.apk ../hackmera-firmware \
+python3 tools/check-package.py Hackmera-0.1.0-alpha11.apk ../hackmera-firmware \
   --build-tools "$ANDROID_HOME/build-tools/36.1.0" --signed
 ```
 

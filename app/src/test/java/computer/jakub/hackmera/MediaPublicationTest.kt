@@ -17,9 +17,10 @@ class MediaPublicationTest {
         return Item(Entry("DCIM/PICT0001.$ext","token",file.length(),0),local=file,digest=bytes.sha256())
     }
 
-    @Test fun exactCopiesForUnrotatedJpegAndAllVideoAndDngImports() {
-        for(ext in listOf("jpg","JPEG","DNG","AVI","MOV","MP4")) {
+    @Test fun exactCopiesForUnrotatedJpegAndAllVideoImports() {
+        for(ext in listOf("jpg","JPEG","AVI","MOV","MP4")) {
             val item=original(ext)
+            assertTrue(item.rollEligible)
             val turns=if(item.type==MediaType.PHOTO) 0 else 3
             val out=ByteArrayOutputStream()
             item.withGalleryCopy(folder.root,turns) {
@@ -55,11 +56,22 @@ class MediaPublicationTest {
         assertFalse(File(original.parentFile,"public").exists())
     }
 
-    @Test fun unsupportedRawStaysPrivate() {
-        val item=original("R10")
-        assertNull(item.galleryMime)
-        assertThrows(IllegalArgumentException::class.java) {
-            item.withGalleryCopy(folder.root,0) { fail("Unexpected public copy") }
+    @Test fun rawStaysPrivateButAnOlderDngReceiptCanStillBeVerified() {
+        for(ext in listOf("DNG","R10","RF16","RAW","BIN")) {
+            val item=original(ext)
+            assertFalse(item.rollEligible)
+            if(ext=="DNG") {
+                item.withGalleryCopy(folder.root,0) { copy ->
+                    copy.receipt.writeText("old-dng")
+                    assertTrue(copy.alreadyShared { bytes.inputStream() })
+                    assertFalse(copy.alreadyShared { ByteArray(bytes.size).inputStream() })
+                }
+            } else {
+                assertNull(item.galleryMime)
+                assertThrows(IllegalArgumentException::class.java) {
+                    item.withGalleryCopy(folder.root,0) { fail("Unexpected public copy") }
+                }
+            }
         }
     }
 }

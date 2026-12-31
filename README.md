@@ -2,7 +2,7 @@
 
 A native, offline-first camera library, film simulation editor and card manager for the Charmera. Independent of Kodak, RETO and Generalplus.
 
-**Android preview 0.1.0-alpha10.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
+**Android preview 0.1.0-alpha11.** You can browse the card, copy photos and videos, make backups and design film simulations without changing the camera’s software. In **Settings → Appearance**, choose **System**, **Light** or **Dark**. Open the info button in Settings for versions, privacy details, credits and licences.
 
 **First installation can permanently disable the camera.** First installation on an untouched factory camera remains untested. A Fairphone 6 restored Kodak v008 on one previously modified camera in a supervised test. The live previews in Photo and Video both worked after restart. We then reinstalled Hackmera on that same camera and confirmed live Photo. We also tested card updates and Remote through 0.3.14-dev on that camera. Read the [installation risks and recovery limits](docs/ORIGINAL.md#experimental-first-installation) before preparing a card.
 
@@ -56,17 +56,33 @@ Open a shot or hold a thumbnail to select several. **Delete RAW only** keeps the
 
 - **Camera** permanently deletes the selected originals from the card.
 - **Phone** moves private copies to **Gallery → Recently deleted**. Restore them within 30 days or permanently remove them sooner to reclaim space. Expired entries are cleared on app startup. Uninstalling or clearing app data also removes the recovery folder.
-- With camera roll sync on, deleting from the phone also removes the matching synced copy. Deleting only from the camera leaves phone copies intact. Backups stay intact. Automatic sync skips private copies you deleted. Restore a deleted phone photo to resume automatic import for it.
+- With **Show in phone gallery** on, deleting from the phone also removes the matching synced copy. Deleting only from the camera leaves phone copies intact. Backups stay intact. Automatic sync skips private copies you deleted. Restore a deleted phone photo to resume automatic import for it.
 
 On the camera, deletion is available for numbered media on a removable card opened at its top level. Internal photos, unrecognized paths, read-only folders and cards awaiting a software change are protected.
 
 ### Phone gallery
 
-On Android 10 or later, **Settings → Sync to camera roll** adds existing and new JPEGs and videos from Hackmera’s phone library to **DCIM/Camera**. Developed JPEGs are included. RAW files stay in Hackmera. Existing RAW exports stay where they are. If you previously enabled sharing for new imports only, tap **Sync existing photos and videos** to include the rest.
+On Android 10 or later, open **Settings → Phone gallery** and turn on **Show in phone gallery**. Hackmera copies existing and new files from its phone library. JPEGs go to `Pictures/Hackmera` and videos to `Movies/Hackmera`. This includes JPEGs you develop in Hackmera and media you import from backups. RAW files stay private in Hackmera. Use **Save original** to export a RAW yourself.
 
-Sync runs from Hackmera to Android. Rotate, develop, delete or restore a photo in Hackmera to update its camera roll copy. Hackmera verifies ownership and file contents before changing an existing copy. A moved or edited file may need your attention. Turning off sync leaves existing copies in place. Your gallery app controls its own online backups.
+Sync runs from Hackmera to Android. Rotating, deleting or restoring a photo in Hackmera also updates its gallery copy. Hackmera checks that it created the copy and that its contents are unchanged before updating it. Turning sync off leaves existing copies in place. Gallery apps may back up shared files online.
 
-With sync off, use **Show in phone gallery** to share a single copy. On Android 8 and 9, use **Save gallery copy** and choose Pictures or Movies.
+With sync off, open a JPEG or video and tap **Show in phone gallery** to share just that file. On Android 8 and 9, use **Save gallery copy** and choose Pictures or Movies.
+
+#### After an update
+
+If sync is on, Hackmera moves synced JPEGs and videos from `DCIM/Camera` to the Hackmera folders. It moves only copies it can verify against your current phone library. Other files stay where they are. If you previously enabled sharing for new imports only, tap **Sync existing photos and videos** to include the rest.
+
+The update leaves old RAW copies in your phone gallery. If Hackmera has a record of sharing RAWs, **Settings → Phone gallery** offers a one-time cleanup. Tap **Remove old RAW copies** and confirm. Before removing a gallery copy, Hackmera verifies the private original, confirms it created the copy and checks that the two files match byte for byte. It keeps the private originals and any copies it can’t verify. Check cloud backups separately.
+
+#### Finding photos in Google Photos
+
+In Google Photos, open **Collections → On this device → Hackmera**. If the files appear there but are missing from the main Photos view, check the following settings.
+
+1. Open **Photos settings → Preferences → Photos view** and turn on **Show content from other apps**.
+2. To see files that are only on your phone, turn off **Only show backed up content**.
+3. Under **Customize by app**, choose **Hackmera → Show all** if Hackmera is listed.
+
+If the menu differs, [Google’s guide to the Photos view](https://support.google.com/photos/answer/14169846?co=GENIE.Platform%3DAndroid&hl=en) also describes opening a photo stack and choosing **⋮ → Manage settings** beside the thumbnails. Google Photos controls which options are available and what appears in its main view. You can reopen these steps in Hackmera under **Settings → Phone gallery → How to show photos in Google Photos**.
 
 ### Sensitive photos
 
@@ -74,7 +90,7 @@ Tap the crossed-out eye on a photo, or select several files and choose **NSFW**.
 
 Marks follow matching file contents. A connected writable card can store them in `DCIM/HMPRIV`. If you mark a phone copy while disconnected, reconnect, select it and choose **NSFW options → Sync privacy to camera**. To clear a mark on both, unmark the camera copy with the card connected.
 
-Sharing marked photos to the phone gallery is blocked unless you enable **Settings → Allow NSFW in phone gallery**. With this off, confirming a mark on Android 10 or later also attempts to remove unchanged gallery copies Hackmera can verify it shared. Check other copies and cloud backups separately.
+Sharing marked JPEGs to the phone gallery is blocked unless you enable **Settings → Phone gallery → Allow NSFW in phone gallery**. With this off, confirming a mark on Android 10 or later also attempts to remove unchanged gallery copies Hackmera can verify it shared. Check other copies and cloud backups separately.
 
 **Export any private originals and backups you need before uninstalling Hackmera or clearing its data.**
 

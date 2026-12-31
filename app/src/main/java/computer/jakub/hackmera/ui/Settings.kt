@@ -66,20 +66,22 @@ private val flashNames = listOf("Auto","On","Off")
         }
         Panel {
             Title("Phone gallery")
-            if(android.os.Build.VERSION.SDK_INT<29) Copy("Imports stay private. In Gallery, open a JPEG, RAW file or video and choose Save gallery copy to show it in your phone gallery.")
+            if(android.os.Build.VERSION.SDK_INT<29) Copy("In Gallery, open a JPEG or video and choose Save gallery copy. RAW files stay in Hackmera.")
             else {
-                Choice("Sync to camera roll",
+                Choice("Show in phone gallery",
                     when {
                         hub.busy=="Updating phone gallery" -> "Syncing photos and videos…"
                         hub.earlierImportsPending -> "Some photos and videos still need to sync."
-                        hub.galleryPublic -> "Includes developed photos, rotations and deletions. RAWs stay in Hackmera."
-                        else -> "Add existing and new photos and videos, including developed JPEGs. RAWs stay in Hackmera."
+                        hub.galleryPublic -> "Photos and videos sync to the Hackmera folders. RAW files stay in the app."
+                        else -> "Add existing and new photos and videos to the Hackmera folders. RAW files stay in the app."
                     },hub.galleryPublic,hub.busy==null) { hub.setVisibility(it) }
                 if(hub.earlierImportsPending && hub.busy!="Updating phone gallery")
                     QuietButton(onClick={hub.setVisibility(true)},enabled=hub.busy==null) { Text("Sync existing photos and videos") }
-                Copy(if(hub.galleryPublic) "Turning sync off leaves existing copies in your camera roll."
-                    else "Rotations and deletions in Hackmera will also apply to synced copies. Your gallery may back them up online.")
+                Copy(if(hub.galleryPublic) "Developed photos, rotations and deletions sync too. Turning this off leaves existing copies in place."
+                    else "Rotations and deletions also apply to synced copies. Your gallery may back them up online.")
+                if(hub.oldRawCopies) OldRawCopies(hub)
             }
+            GooglePhotosHelp()
             GalleryPrivacySettings(hub)
         }
         archive.pending?.let { receipt ->

@@ -87,7 +87,7 @@ def run(args):
             raise SystemExit("Unexpected private test clip. Leaving it unchanged.")
         return True
 
-    methods = ["rotatedJpeg", "originalDng", "originalAvi"]
+    methods = ["rotatedJpeg", "singleDngStaysPrivate", "originalAvi"]
     options = ["-e", "systemGallery", "emulator"]
     if args.card_probe:
         methods.append("providerRoundTrip")

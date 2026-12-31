@@ -316,21 +316,36 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 photos.rescan { items ->
                     rotations.migrate(items)
                     showPhone(items)
-                    // Only migrate an already opted-in *whole* gallery.
-                    // Older future-import-only choices keep their narrow scope.
-                    if(galleryPublic && !earlierImportsPending &&
-                        !prefs.getBoolean("cameraRollMigrated",false)) {
-                        val failed=syncRoll(items)
-                        if(failed==0 && galleryPublic) prefs.edit().putBoolean("cameraRollMigrated",true).apply()
-                        else if(failed>0) rollFailure()
+                    // Never start a full sync just to change folders. Only
+                    // move previous exports while sharing is still enabled.
+                    if(galleryPublic && !prefs.getBoolean("hackmeraFoldersMigrated",false)) {
+                        var unchanged=0
+                        for(item in items) {
+                            currentCoroutineContext().ensureActive()
+                            if(!galleryPublic) break
+                            if(!item.rollEligible || !item.hasSharedReceipt() || !canPublish(item)) continue
+                            try {
+                                synchronized(rollLock) {
+                                    moveGalleryCopy(app,item) { galleryPublic && canPublish(item) }
+                                }
+                            } catch(e:CancellationException) { throw e }
+                            catch(_:Exception) { unchanged++ }
+                        }
+                        if(galleryPublic) {
+                            prefs.edit().putBoolean("hackmeraFoldersMigrated",true).apply()
+                            if(unchanged>0) note("Some gallery copies couldn’t be verified and stayed in their current folders.")
+                        }
                     }
                 }
             }
         }
     }
+    internal var oldRawCopies by mutableStateOf(false)
+        private set
     private suspend fun showPhone(items:List<Item>) {
+        val hasOldRaws=items.any { it.type==MediaType.RAW && it.hasSharedReceipt() }
         val bin=photos.recentlyDeleted()
-        withContext(Dispatchers.Main.immediate) { phone=items;deleted=bin }
+        withContext(Dispatchers.Main.immediate) { phone=items;deleted=bin;oldRawCopies=hasOldRaws }
     }
     // A storage error must not interrupt a camera or firmware check. Photos
     // with an unknown privacy state stay covered and cannot be published.
@@ -439,7 +454,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     private fun rollFailure() {
         earlierImportsPending=true
         prefs.edit().putBoolean("galleryIncludesExisting",wholeGallery).putBoolean("galleryBackfilled",false).apply()
-        note("Camera roll sync incomplete. Check your gallery and retry in Settings.")
+        note("Phone gallery sync incomplete. Check your gallery and retry in Settings.")
     }
 
     private fun syncOne(item:Item):Uri?=synchronized(rollLock) {
@@ -646,6 +661,32 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             else problem=report.summary
         }
     }
+    /** Only explicit cleanup can retire pre-alpha10 RAW exports. Confirm
+     * the private original again, including its bytes, before each removal. */
+    internal fun removeOldRawCopies() {
+        if(!oldRawCopies || android.os.Build.VERSION.SDK_INT<29) return
+        importTask("Checking RAW copies",{
+            val job=currentCoroutineContext()
+            val candidates=photos.scan(migrate=false).filter { it.type==MediaType.RAW && it.hasSharedReceipt() }
+            var skipped=0
+            for((index,item) in candidates.withIndex()) {
+                job.ensureActive()
+                try {
+                    synchronized(rollLock) {
+                        photos.confirmRaw(item,item.digest) { job.ensureActive() }
+                        skipped+=withdrawShared(app,item)
+                    }
+                } catch(e:CancellationException) { throw e }
+                catch(_:Exception) { skipped++ }
+                progress=(index+1).toFloat()/candidates.size
+            }
+            skipped
+        }) { skipped ->
+            if(skipped==0) note("RAW files kept in Hackmera. Old phone gallery copies cleared.")
+            else problem="Some RAW copies couldn’t be verified or removed. Check your phone gallery. Your originals are safe."
+        }
+    }
+
     fun publishMedia(items: List<Item>,open:(Uri)->Unit={}) {
         if(items.isEmpty()) return
         runTask("Sending to phone gallery", {
@@ -872,7 +913,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                         if(surviving!=null && runCatching { syncOne(surviving) }.getOrNull()==null) 1
                         else withdrawShared(app,entry.item,retainReceipts=true)
                     }
-                    if(remaining>0) note("Some gallery copies changed or couldn’t be removed. Check your camera roll.")
+                    if(remaining>0) note("Some gallery copies changed or couldn’t be removed. Check your phone gallery.")
                     result
                 }
             }
@@ -948,9 +989,9 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         }) { failed ->
             if(failed==0) {
                 earlierImportsPending=false
-                prefs.edit().putBoolean("galleryBackfilled",true).putBoolean("cameraRollMigrated",true).apply()
+                prefs.edit().putBoolean("galleryBackfilled",true).putBoolean("hackmeraFoldersMigrated",true).apply()
             } else problem="Couldn’t sync $failed "+(if(failed==1)"file." else "files.")+
-                " Check your camera roll and retry in Settings. Your originals are safe."
+                " Check your phone gallery and retry in Settings. Your originals are safe."
         }
     }
     fun updateSettings(value: Preferences) { settings=value }

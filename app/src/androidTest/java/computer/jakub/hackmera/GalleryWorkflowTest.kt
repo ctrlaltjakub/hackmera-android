@@ -531,6 +531,20 @@ class GalleryWorkflowTest {
         assertEquals(2,library.scan().size)
     }
 
+    @Test fun googlePhotosGuideOpensInSettingsWithoutChangingPrivacyOrStartingSync() {
+        open(1)
+        test.onNodeWithText("Settings").performClick()
+        test.onNodeWithText("How to show photos in Google Photos").performScrollTo().performClick()
+        test.onNodeWithText("Find photos in Google Photos").assertIsDisplayed()
+        test.onNodeWithText("Collections → On this device",substring=true).assertExists()
+        test.onNodeWithText("Show content from other apps",substring=true).assertExists()
+        test.onNodeWithText("Customize by app",substring=true).performScrollTo().assertIsDisplayed()
+        test.onNodeWithText("Got it").performClick()
+        test.onNodeWithText("Find photos in Google Photos").assertDoesNotExist()
+        test.onNodeWithText("Allow NSFW in phone gallery").performScrollTo().assertIsOff()
+        test.runOnIdle { assertFalse(hub.galleryPublic) }
+    }
+
     @Test fun nsfwSharingNeedsExplicitApprovalAndTurningItOffKeepsTheMark() {
         open(2)
         test.onNodeWithContentDescription("PICT0001.JPG").performClick()

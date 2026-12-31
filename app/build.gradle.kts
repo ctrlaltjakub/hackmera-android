@@ -14,8 +14,8 @@ android {
         applicationId = "computer.jakub.hackmera"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.1.0-alpha10"
+        versionCode = 12
+        versionName = "0.1.0-alpha11"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.getByName("test").java.srcDir("src/sharedTest/java")

@@ -110,7 +110,7 @@ internal class PhotoPrivacy(private val folder:File) {
         return lookup(hash,item.card)
     }
 
-    fun canPublish(item:Item,allowNsfw:Boolean)=item.local!=null && item.galleryMime!=null &&
+    fun canPublish(item:Item,allowNsfw:Boolean)=item.rollEligible &&
         identity.matches(item.digest) &&
         when(marked(item)) {
             null -> false

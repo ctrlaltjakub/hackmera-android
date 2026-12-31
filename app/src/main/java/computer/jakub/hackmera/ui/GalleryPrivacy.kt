@@ -50,8 +50,8 @@ import computer.jakub.hackmera.media.galleryMime
     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Title("Allow sharing NSFW photos?")},
         text={Column(Modifier.verticalScroll(rememberScrollState())) {
             Copy("Other apps may see these photos and back them up to the cloud.")
-            if(hub.galleryPublic) Copy("Camera roll sync will include existing marked JPEGs. Turning this off while syncing removes verified, unchanged copies from your phone gallery. Cloud backups may remain.")
-            else Copy("If you turn on camera roll sync, it will also include existing marked JPEGs.")
+            if(hub.galleryPublic) Copy("Your phone gallery will include existing marked JPEGs. Turning this off while syncing removes verified, unchanged copies from your phone gallery. Cloud backups may remain.")
+            else Copy("If you turn on gallery sync, it will also include existing marked JPEGs.")
         }},confirmButton={Button(onClick={hub.allowNsfwGallery(true);confirm=false}) { Text("Allow sharing") }},
         dismissButton={TextButton(onClick={confirm=false}) {Text("Cancel")}})
 }
@@ -158,7 +158,7 @@ internal fun openGalleryCopy(context:Context,uri:Uri,item:Item,note:(String)->Un
 @Composable internal fun OpenPhoneGallery(hub:Hub,item:Item,enabled:Boolean,saveFile:(Item,Boolean)->Unit) {
     val context=LocalContext.current
     val syncing=hub.galleryPublic && Build.VERSION.SDK_INT>=29
-    if(syncing && item.type==MediaType.RAW) return
+    if(item.type==MediaType.RAW) return
     if(!hub.canPublish(item)) {
         if(hub.isNsfw(item)==true) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {

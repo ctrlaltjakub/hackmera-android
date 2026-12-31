@@ -680,7 +680,7 @@ class MediaDeletionTest {
         val saved=phone.scan().single()
         phone.changePrivacy(listOf(card.item(jpg)),card,true,releases)
         assertEquals(false,phone.privacy.marked(saved))
-        assertTrue(phone.privacy.canPublish(saved,false))
+        assertFalse(phone.privacy.canPublish(saved,false))
     }
 
     @Test fun removableVolumeMismatchAtLastMomentKeepsTheOriginalAndTheBackup() {

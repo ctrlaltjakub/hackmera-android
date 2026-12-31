@@ -1,5 +1,11 @@
 # Port and verification checklist
 
+## Alpha11 phone gallery checks
+
+The Android 16 emulator verified that existing JPEGs and videos move to the Hackmera folders with the same contents and Android media identifiers. The tests also cover undeclared and edited copies, deleted items, private photos, new JPEG development, rotation, deletion and recovery. The RAW cleanup test checks cancellation and refuses to remove a copy if either file has changed. A separate Settings test opens and closes the Google Photos guide with sharing off.
+
+On a Fairphone 6 with sharing enabled, the development build upgraded in place from alpha10. We verified that the JPEG and video contents and media identifiers stayed unchanged. The signed release also upgraded over the signed alpha10 APK on an Android 16 emulator. These tests cover local storage. Visibility and ordering in the Google Photos timeline depend on its settings and on the dates saved with the photos.
+
 ## Alpha10 gallery and film checks
 
 Android emulator tests covered the shared timeline, different shots with matching filenames, mixed selections, deletion choices, date filters, film management, automatic RAW matching and one-tap development. Android system gallery tests covered moving existing shared copies into the camera roll, skipping RAW files, keeping marked photos private, rotating and restoring JPEGs, and preserving an externally edited file. The tests used synthetic media.
@@ -176,7 +182,7 @@ Direct imports verify that a file reported as empty really ends at byte zero. Th
 
 [Rotations](../app/src/main/java/computer/jakub/hackmera/media/Rotations.kt) follow the original image contents. Gallery reads the full image when decoding it. A verified JPEG and RAW partner share rotations in Gallery and the editor. Ambiguous matches do not carry the change to another file. An unrelated replacement with the same filename, timestamp and size can have a different rotation. **Save original**, card backups and copies back to the camera preserve the original bytes.
 
-On Android 10 and later, **Settings → Sync to camera roll** includes existing and new JPEGs and videos, including developed JPEGs and media imported from backups. It skips RAW files. Upgrading from alpha08 with sharing enabled requires one tap on **Sync existing photos and videos** to include earlier imports. Manual sharing is available with sync off. On Android 8 and 9 use **Save gallery copy** to choose a destination. Other apps with permission can see shared copies and may back them up online.
+On Android 10 and later, **Settings → Phone gallery → Show in phone gallery** includes existing and new JPEGs and videos, including developed JPEGs and media imported from backups. Only JPEGs and videos have a phone gallery action. RAW exports use **Save original** or **Share**. Upgrading from alpha08 with sharing enabled requires one tap on **Sync existing photos and videos** to include earlier imports. Manual sharing is available with sync off. On Android 8 and 9 use **Save gallery copy** to choose a destination. Other apps with permission can see shared copies and may back them up online.
 
 A [shared JPEG](../app/src/main/java/computer/jakub/hackmera/media/PhoneGallery.kt) carries the saved rotation in its orientation tag without recompressing pixels. Sync verifies a replacement before retiring a previously synced orientation. Manual exports can keep separate orientations. Sync checks ownership and contents before moving or deleting a copy. Turning sync off leaves existing copies intact. See [GalleryRotationTest](../app/src/androidTest/java/computer/jakub/hackmera/GalleryRotationTest.kt) and [MediaPublicationTest](../app/src/test/java/computer/jakub/hackmera/MediaPublicationTest.kt).
 

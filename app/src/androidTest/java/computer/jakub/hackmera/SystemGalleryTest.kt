@@ -153,9 +153,21 @@ class SystemGalleryTest {
         exercise("JPG",jpeg(),1)
     }
 
-    @Test fun originalDng() {
+    @Test fun singleDngStaysPrivate() {
         emulator()
-        exercise("DNG",dng(),1)
+        val original=dng()
+        val item=local("RAW/$runId.DNG",original)
+        val result=runCatching { expose(app,item,0) { true } }
+        try {
+            assertTrue(result.isFailure)
+            assertFalse(File(item.local!!.parentFile,"public").exists())
+            assertArrayEquals(original,item.open().use { it.readBytes() })
+            checkNotNull(resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,arrayOf(MediaColumns._ID),
+                "${MediaColumns.DISPLAY_NAME}=? AND ${MediaColumns.OWNER_PACKAGE_NAME}=?",
+                arrayOf(item.file.name,app.packageName),null)).use { assertEquals(0,it.count) }
+        } finally {
+            result.getOrNull()?.let { resolver.delete(it,null,null) }
+        }
     }
 
     @Test fun originalAvi() {

@@ -104,6 +104,9 @@ import java.util.UUID
         }
         test.onNodeWithText("Open in film simulations").assertDoesNotExist()
         click(hasText("RAW"))
+        test.onNodeWithText("Show in phone gallery").assertDoesNotExist()
+        test.onNodeWithText("Save gallery copy").assertDoesNotExist()
+        test.onNodeWithText("Open in phone gallery").assertDoesNotExist()
         test.onNodeWithText("Open in film simulations").performScrollTo().performClick()
         click(hasContentDescription("Rotate preview"))
         test.runOnIdle {

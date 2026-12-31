@@ -59,14 +59,14 @@ class PhotoPrivacyTest {
         reloaded.privacy.load()
         val photos=reloaded.scan().filter { it.type!=MediaType.VIDEO }
         for(item in photos) {
-            assertTrue(reloaded.privacy.canPublish(item,true))
+            assertEquals(item.type==MediaType.PHOTO,reloaded.privacy.canPublish(item,true))
             assertFalse(reloaded.privacy.canPublish(item,false))
             assertEquals(true,reloaded.privacy.marked(item))
             assertArrayEquals(data.getValue(item.file.path),item.open().use { it.readBytes() })
         }
         assertEquals(2,reloaded.changePrivacy(photos,card,false,releases))
         assertTrue(inspect(drive,releases).files.none { it.privacyMarker })
-        assertTrue(photos.all { reloaded.privacy.canPublish(it,false) })
+        assertEquals(listOf(photo),photos.filter { reloaded.privacy.canPublish(it,false) }.map { it.file.path })
         assertEquals(false,reloaded.privacy.markedFrame(frame))
         for((path,bytes) in data) assertArrayEquals(bytes,drive.root.resolve(path).readBytes())
     }
