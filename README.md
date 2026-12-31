@@ -2,7 +2,7 @@
 
 **[Download the Android app (.apk)](https://github.com/ctrlaltjakub/hackmera-android/releases/download/0.1.0-alpha12/Hackmera-0.1.0-alpha12.apk)** · Android 8 or later · [Verify the download](docs/RELEASE.md#verify-the-apk) · [All releases](https://github.com/ctrlaltjakub/hackmera-android/releases)
 
-Hackmera is an Android app for the Kodak Charmera. Browse photos and videos over USB-C, back up your card and design film simulations without changing the camera. Develop existing Charmera RAW files on your phone. Shooting RAW and applying simulations on the camera require the optional camera software.
+Hackmera is an Android app for the Kodak Charmera. Browse photos and videos over USB-C, back up your card and design film simulations without changing the camera. Develop existing Charmera RAW files on your phone. The [optional camera update](#camera-software) adds full-sensor RAW capture, more natural JPEG processing and on-camera film simulations.
 
 > [!WARNING]
 > **Installing the APK on your phone leaves the camera unchanged.** Installing the optional software on the camera can permanently disable it, even on supported hardware. First installation on an untouched factory camera is untested. [Read the risks and recovery limits](#camera-software) before you decide.
@@ -97,7 +97,9 @@ The Android restore and reinstall test used one previously modified camera. Firs
 
 ### What the camera extension adds
 
-- **Capture.** Save RAW and JPEG from one exposure. Extra detail uses a 960 × 720 source for Normal and film simulations when memory allows. Stamp the JPEG with the date or date and time.
+- **More natural JPEGs.** Hackmera develops colour directly from the sensor data, with its own white balance and tone curve for a more natural look. **Extra detail** starts with 960 × 720 pixels, up from the original 800 × 600. That gives the camera 44% more source pixels before it enlarges the picture to 1440 × 1080. This works in Normal and film simulations, even if you only save JPEGs. Original effects and low-memory captures use 800 × 600.
+- **Full-sensor RAW.** Turn on **RAW + JPEG** to keep the full 1280 × 720 sensor frame alongside the 4:3 JPEG from the same exposure. The RAW file keeps an extra 160 pixels on each side. Hackmera’s editor shows the usual 4:3 view. To see the wider frame, open the original RAW in an editor that lets you remove the default crop.
+- **Photo stamp.** Add the date or both date and time to the JPEG.
 - **Film simulations.** The app imports simulations from a supported camera automatically. In **Films**, tap the film name and choose up to 16 to keep on the camera. Use Up and Down in Photo to cycle through them alongside the original filters you enable.
 - **Settings.** Start in Menu, Photo or Video, remember the last film simulation or filter and control camera sounds. The startup sound is fixed. Hold Up in Photo to open settings, move with the arrows and tap Play to change a value. Exit to save.
 - **Flash and playback.** Hold Play in Photo to cycle Auto, On and Off. Tap Play to browse saved shots. To delete a shot, stop any video, hold Play for two seconds and confirm. Deleting a JPEG also removes its paired RAW.
