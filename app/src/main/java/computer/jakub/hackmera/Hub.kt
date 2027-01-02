@@ -406,6 +406,10 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         if(issue==null || !galleryPublic) {
             galleryNotes.edit().remove(item.digest).apply()
             galleryFailures=others
+            if(others.isEmpty()) {
+                earlierImportsPending=false
+                showGalleryFailures=false
+            }
         } else {
             galleryNotes.edit().putString(item.digest,issue.name).apply()
             galleryFailures=others+issue.describe(item)
@@ -721,6 +725,17 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                         }
                         GalleryMirror.State.PRESENT -> if(backfill) {
                             owner.sharedLink()?.let { compactPublic(owner,Uri.parse(it),group) }
+                            // A prior failure can outlive a completed publication. Check
+                            // only affected items and never republish to dismiss a warning.
+                            if(linked.size==1 && galleryFailures.any { it.item.digest==owner.digest } &&
+                                galleryNotes.getString(owner.digest,null)!=GalleryIssue.RETIRE.name) {
+                                val turns=rotation(owner.rotationKey)
+                                if(owner.gallerySyncVerified(app,turns) &&
+                                    mirror.Snapshot(direct=true).state(owner)==GalleryMirror.State.PRESENT &&
+                                    canPublish(owner) && turns==rotation(owner.rotationKey)) {
+                                    galleryResult(owner,null)
+                                }
+                            }
                         }
                     }
                 } catch(e:Exception) { recordFailure(owner,e) }

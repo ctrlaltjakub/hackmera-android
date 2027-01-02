@@ -60,6 +60,9 @@ private fun indexedTime(context:Context,uri:Uri,pending:Boolean=false):IndexedTi
     }
 }
 
+internal fun galleryDateMatches(context:Context,uri:Uri,time:Long)=
+    time<=0 || indexedTime(context,uri)?.correct(time)==true
+
 // Give galleries that read a new file immediately the right fallback time,
 // especially for AVI. Recheck after publication even if the provider hides
 // pending files or blocks direct access.

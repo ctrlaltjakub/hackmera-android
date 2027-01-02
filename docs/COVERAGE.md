@@ -1,5 +1,11 @@
 # Port and verification checklist
 
+## Alpha21 phone gallery warnings
+
+Both startup checks in `GalleryIssueRecoveryTest` reproduced stale warnings on alpha20. They use Android’s gallery database on an emulator. A normal JPEG, a rotated JPEG and a video with verified contents recover without changing the gallery rows or private originals. An unapplied rotation, a same-size edit made outside Hackmera and a missing link without a trusted record still require attention. The tests compare the gallery entries before and after restart, including Android’s revision numbers.
+
+An in-place update on a Fairphone 6 cleared four stale warnings. The original app installation date stayed unchanged. All 101 photo records in the phone gallery kept their IDs, dates, orientations and revision numbers. The four affected files still matched their exported and original hashes. The saved library's gallery entries were unchanged.
+
 ## Alpha20 rotation and playback
 
 The Fairphone 6 crash log recorded an old last-page request after the gallery shrank from 103 entries to 102. The Android regression test rotates that last image, merges rows, changes their order and checks navigation and selection. Tests also cover saved RAW pairs, moved files, reused picture numbers, damaged records and interrupted transfers.

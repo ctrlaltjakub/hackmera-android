@@ -229,6 +229,29 @@ internal fun Item.restoredInGallery(context:Context):Boolean {
     return match
 }
 
+/** A published row alone cannot resolve an interrupted sync. Verify the
+ * requested export without changing the row, the source or its receipts. */
+internal fun Item.gallerySyncVerified(context:Context,turns:Int):Boolean {
+    val receipts=galleryReceipts(checkNotNull(local?.parentFile))
+    val receipt=receipts.singleOrNull { it.isFile } ?: return false
+    val angle=if(type==MediaType.VIDEO) 0 else turns
+    if(receipt!=receipts[angle]) return false
+    val uri=receipt.galleryUri(type==MediaType.VIDEO)
+    val link=payload()?.public
+    if(link!=null && link.uri!=uri.toString()) throw GalleryException(GalleryIssue.LINK)
+    // withGalleryCopy reads and verifies the source for rotated photos.
+    // At zero turns it only supplies the expected digest.
+    if(angle==0 && open().use { transfer(it,null,file.size) }!=digest)
+        throw GalleryException(GalleryIssue.READ)
+    withGalleryCopy(context.cacheDir,angle) { copy ->
+        val row=ownedRow(context,this,copy,uri) ?: throw GalleryException(GalleryIssue.LINK)
+        if(row.pending) throw GalleryException(GalleryIssue.WRITE)
+        if(row.path!=galleryDirectory()) throw GalleryException(GalleryIssue.MOVED)
+    }
+    if(!galleryDateMatches(context,uri,takenAt())) throw GalleryException(GalleryIssue.DATE)
+    return true
+}
+
 /** Private originals retain exact image bytes. Share only JPEGs and movies. */
 internal fun expose(context:Context,item:Item,turns:Int,roll:Boolean=false,separate:Boolean=false,allowed:()->Boolean):Uri {
     require(item.rollEligible) { "RAW files stay in Hackmera. Use Save original to export one." }

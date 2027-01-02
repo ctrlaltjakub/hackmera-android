@@ -1,4 +1,4 @@
-# Android preview 0.1.0-alpha20
+# Android preview 0.1.0-alpha21
 
 **You can try the gallery and film simulation editor without installing anything on the camera.** Android 8 or later is required. USB camera access needs a phone with USB host support, a data cable and permission to use the drive.
 
@@ -6,7 +6,14 @@ This Android preview includes the experimental 0.3.15-dev card extension. Updati
 
 **First installation or restoration can leave the camera unable to start.** The only intended hardware is SP140A with display ID 0x9109. A first installation can only verify these components after the internal rewrite. Even a camera with the intended components can fail. The [physical tests](COVERAGE.md#hybrid-program-preparation) include a supervised return to Kodak v008 and a successful Hackmera reinstall on the same previously modified camera. We have no first installation result for an untouched factory camera. A successful copy cannot prove startup or guarantee that a computer or card will be able to recover the camera.
 
-## New in alpha20
+## New in alpha21
+
+Android version code 22. Install over the previous signed APK to keep your library and settings. This phone update also includes the rotation changes described below.
+
+- Hackmera rechecks earlier sync warnings when the app starts. A confirmed match clears the warning without saving another copy. You don’t need to tap Retry for these files.
+- If the photo or video needs attention, open **Settings → Phone gallery** to review it. Hackmera checks the saved file, its angle and the date in the phone gallery. A failed sync no longer suggests low storage without evidence.
+
+## Earlier additions in alpha20
 
 Android version code 21. The gallery crash fix only needs the phone update. To see rotations on the Charmera, use **Camera → Update** to install card module 0.3.15-dev. This update leaves internal camera software untouched.
 
@@ -134,7 +141,7 @@ The [Remote connection guide](../README.md#remote-control) waits for file transf
 
 ## Trying the app
 
-1. If you have the signed `Hackmera-0.1.0-alpha20.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
+1. If you have the signed `Hackmera-0.1.0-alpha21.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
 2. Open the app and explore the editor. Plug in a camera to try the gallery. Grant USB access and choose the camera drive if prompted.
 3. Keep a separate backup of important files. Finish transfers and check that your saved library is **Up to date** before changing app builds. The release signature differs from a local debug build. Android will reject an in-place replacement signed with a different key. Uninstalling or clearing app storage removes internal files, settings and Recently deleted.
 
@@ -144,7 +151,7 @@ From the same directory as the APK and its checksum file, run the following comm
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha20.apk
+"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha21.apk
 ```
 
 A valid signature alone does not identify the publisher. Compare the printed SHA-256 certificate fingerprint with the expected release fingerprint below.
@@ -163,10 +170,10 @@ Use the versions in [Build and test](../README.md#build-and-test). Set `ANDROID_
 
 The resulting `app/build/outputs/apk/release/app-release-unsigned.apk` needs a local signing key for installation. Keep your key private. Your own build will have a different signature.
 
-For an independent check, use a sibling [hackmera-firmware](https://github.com/ctrlaltjakub/hackmera-firmware) checkout matching 0.3.14-dev. Follow **Verify the three Android package assets** in its `hybrid/README.md`. Run this from the matching Android source tree on Linux, using the signed APK.
+For an independent check, use a sibling [hackmera-firmware](https://github.com/ctrlaltjakub/hackmera-firmware) checkout matching 0.3.15-dev. Follow **Verify the three Android package assets** in its `hybrid/README.md`. Run this from the matching Android source tree on Linux, using the signed APK.
 
 ```sh
-python3 tools/check-package.py Hackmera-0.1.0-alpha20.apk ../hackmera-firmware \
+python3 tools/check-package.py Hackmera-0.1.0-alpha21.apk ../hackmera-firmware \
   --build-tools "$ANDROID_HOME/build-tools/36.1.0" --signed
 ```
 
