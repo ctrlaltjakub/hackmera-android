@@ -50,6 +50,8 @@ internal class PhotoPrivacy(private val folder:File) {
     // just the two content identities in private storage. A reused camera
     // number must never transfer a mark or authorize an unmark.
     private val pairs=File(folder,".moved")
+    @Synchronized fun movedPartners():Map<String,Set<String>> = movedPhotoPartners(pairs)
+
     @Synchronized fun rememberPair(raw:String,jpeg:String) {
         require(identity.matches(raw) && identity.matches(jpeg))
         check(pairs.mkdirs() || Files.isDirectory(pairs.toPath(),NOFOLLOW_LINKS))

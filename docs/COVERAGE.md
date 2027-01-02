@@ -1,5 +1,11 @@
 # Port and verification checklist
 
+## Alpha20 rotation and playback
+
+The Fairphone 6 crash log recorded an old last-page request after the gallery shrank from 103 entries to 102. The Android regression test rotates that last image, merges rows, changes their order and checks navigation and selection. Tests also cover saved RAW pairs, moved files, reused picture numbers, damaged records and interrupted transfers.
+
+On one SP140A camera with display 0x9109, a signed upgrade from alpha19 preserved the app data. The Fairphone app verified the backup and updated the card from 0.3.14-dev to 0.3.15-dev. The owner saw the 90° turn in camera playback. The camera reported the new version and retained its settings. Android and the card agreed at 90°, 180°, 270° and 0°. An initial test build missed a pending 180° edit with all automatic options off. The corrected build picked it up on opening with the camera already attached, then synced 270° and 0° with those same options off. The camera JPEG stayed identical throughout, and the final phone JPEG matched its original bytes. Physical Remote and browsing speed remain unmeasured for this build.
+
 ## Alpha19 library recovery
 
 Android 16 emulator runs reproduced the duplicate import in alpha18 and exercised recovery with and without a Documents index. The unindexed test started with an installation that left only shared media on the phone. The indexed run upgraded an alpha17 library, reinstalled and checked the RAW, private photo, custom film, backup and public media on a cold start. Both used synthetic media and debug builds. No cloud account was involved.
@@ -414,9 +420,9 @@ The runner accepts only an emulator, checks its storage path and saved folder pe
 
 These optional comparisons use earlier development modules retained by testers. They are not included with the initial public source. The current build and its ordinary checks do not require this archive.
 
-Use another empty emulator folder and app state as described above. Keep the Gradle-generated `first-install.cfg` in `HYBRID_TEST_OUTPUT` and set `HACKMERA_PREVIOUS_MODULE` to the path of the verified 0.3.13-dev module. Run the same command with `--card-update`. A virtual camera first loads 0.3.13-dev. Android checks its matching live report and archives the photo, settings and old module. After the transfer the previous startup log must leave the backup in place. The second virtual startup runs the actual 0.3.14-dev file copied by Android. The test verifies both the new log and response before Android removes the old file. The settings and media must match the initial files. No installer is present at either startup.
+Use another empty emulator folder and app state as described above. Keep the Gradle-generated `first-install.cfg` in `HYBRID_TEST_OUTPUT` and set `HACKMERA_PREVIOUS_MODULE` to the path of the verified 0.3.14-dev module. Run the same command with `--card-update`. A virtual camera first loads 0.3.14-dev. Android checks its matching live report and archives the photo, settings and old module. After the transfer the previous startup log must leave the backup in place. The second virtual startup runs the actual 0.3.15-dev file copied by Android. The test verifies both the new log and response before Android removes the old file. The settings and media must match the initial files. No installer is present at either startup.
 
-For optional recovery unit tests, set `HACKMERA_MODULE_0312` to the verified 0.3.12-dev module, `HACKMERA_MODULE_0311` to the verified 0.3.11-dev module, `HACKMERA_MODULE_0310` to 0.3.10-dev, `HACKMERA_MODULE_039` to 0.3.9-dev, `HACKMERA_MODULE_038` to 0.3.8-dev, `HACKMERA_MODULE_037` to 0.3.7-dev, `HACKMERA_MODULE_036` to 0.3.6-dev, `HACKMERA_MODULE_035` to 0.3.5-dev, `HACKMERA_MODULE_034` to 0.3.4-dev, `HACKMERA_MODULE_033` to `build/hybrid/legacy-033/v008.arm` and `HACKMERA_MODULE_032` to 0.3.2-dev.
+For optional recovery unit tests, set `HACKMERA_MODULE_0313` to the verified 0.3.13-dev module, `HACKMERA_MODULE_0312` to the verified 0.3.12-dev module, `HACKMERA_MODULE_0311` to the verified 0.3.11-dev module, `HACKMERA_MODULE_0310` to 0.3.10-dev, `HACKMERA_MODULE_039` to 0.3.9-dev, `HACKMERA_MODULE_038` to 0.3.8-dev, `HACKMERA_MODULE_037` to 0.3.7-dev, `HACKMERA_MODULE_036` to 0.3.6-dev, `HACKMERA_MODULE_035` to 0.3.5-dev, `HACKMERA_MODULE_034` to 0.3.4-dev, `HACKMERA_MODULE_033` to `build/hybrid/legacy-033/v008.arm` and `HACKMERA_MODULE_032` to 0.3.2-dev.
 
 ## Hardware reading over USB
 

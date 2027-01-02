@@ -70,14 +70,14 @@ private fun Item.info(): Info {
     origin:Rect?=null,reviewRaw:((List<Item>)->Unit)?=null,checks:Map<String,ImportCheck>?=null,
     phoneCopy:Item?=null
 ) {
-    val pager=rememberPagerState(index) { row.size }
-    val scope=rememberCoroutineScope()
-    val pages=remember(row) {row.map(Item::key)}
-    val currentMove by rememberUpdatedState(move)
-    // When the list order changes reset by file identity, not the old page number.
-    LaunchedEffect(pages) {
-        if(pager.currentPage!=index) pager.scrollToPage(index)
-        snapshotFlow { pager.settledPage }.collect { if(it in row.indices) currentMove(it) }
+    // Pairing can remove a page before the current one. A reused pager may
+    // request its old last key during measurement, before an effect can scroll.
+    // Gallery restores the selected file by ID, so never restore a numeric page.
+    val pageKeys=remember(row) { row.map(Item::key) }
+    val pager=remember(pageKeys) { PagerState(index) { pageKeys.size } }
+    val scope=key(pager) { rememberCoroutineScope() }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { if(it in pageKeys.indices) move(it) }
     }
     val item=row[index]
     val pair=pairs[item.key]
@@ -234,10 +234,10 @@ private fun Item.info(): Info {
             }
         }
     }
-    @Composable fun pages(size:DpSize,fitted:DpSize) {
+    @Composable fun pages(size:DpSize,fitted:DpSize) = key(pager) {
         HorizontalPager(pager,modifier=Modifier.size(size).testTag("viewer-pager")
             .photoMotion(origin,item.key,zoom.scale<=1f && !movie,close),
-            userScrollEnabled=zoom.scale<=1f,key={row[it].key},pageSpacing=6.dp) { i ->
+            userScrollEnabled=zoom.scale<=1f,key={pageKeys[it]},pageSpacing=6.dp) { i ->
             val entry=row[i]
             // Leave off-screen movies unopened, especially across a slow USB link.
             val active=i==index

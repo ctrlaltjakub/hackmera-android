@@ -6,7 +6,7 @@ import java.nio.ByteOrder
 
 /** Counters and elapsed camera ticks only. No raw packets or device IDs. */
 internal object ProbeTiming {
-    fun supports(build:Long)=build==0x308L || build==0x309L || build==0x30aL || build==0x30bL || build==0x30cL || build==0x30dL || build==0x30eL
+    fun supports(build:Long)=build==0x308L || build==0x309L || build==0x30aL || build==0x30bL || build==0x30cL || build==0x30dL || build==0x30eL || build==0x30fL
 
     fun describe(bytes:ByteArray):String? {
         if(bytes.size!=64 || bytes.decodeToString(0,4)!="HPR2") return null

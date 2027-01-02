@@ -48,6 +48,7 @@ Development builds use a different signing key and need a matching development u
 
 - **Find a shot.** Filter by date, type, favourite, camera, filter or film simulation. Search by filename, pinch to resize the grid or drag the month handle to jump through the timeline.
 - **View it.** Play videos, swipe between photos, zoom, rotate or open **File details** to see exposure and recorded adjustments. A matched JPEG and RAW share a thumbnail.
+- **Rotate on both screens.** Turn a photo in Gallery. Hackmera remembers the angle offline and syncs it when the matching Charmera connects. To see the turn in camera playback and Remote, update the card module to 0.3.15-dev. JPEG and RAW originals stay untouched. Other apps reading the card directly will see the original orientation.
 - **Transfer it.** Hold a thumbnail to select files. **Import** saves originals on your phone. **Copy to camera** returns eligible originals to a writable card. Matched pairs travel together. **Share** sends the JPEG from a pair unless you select the RAW view.
 
 ### Automatic sync

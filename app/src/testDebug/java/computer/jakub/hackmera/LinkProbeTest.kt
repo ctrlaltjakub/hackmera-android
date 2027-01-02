@@ -10,7 +10,7 @@ import org.junit.Test
 class LinkProbeTest {
     private val boot=0x9a8b7c6d.toInt()
     private fun ByteArray.finish()=apply { le().putInt(60,checksum(this,0,60)) }
-    private fun link(build:Int=0x30e):CameraReport {
+    private fun link(build:Int=0x30f):CameraReport {
         val raw=ByteArray(64)
         raw.le().put("HLK1".toByteArray()).putInt(0x140a9109).putInt(build).putInt(193)
             .putInt(boot).putInt(1500)
@@ -19,13 +19,13 @@ class LinkProbeTest {
     private fun mirror(vararg changes:Pair<Int,Int>):ByteArray {
         val raw=ByteArray(64)
         val buffer=raw.le().put("HFM1".toByteArray())
-        for(n in listOf(boot,0x30e,1,2,2,7,7)) buffer.putInt(n)
+        for(n in listOf(boot,0x30f,1,2,2,7,7)) buffer.putInt(n)
         changes.forEach { (word,value)->buffer.putInt(word*4,value) }
         return raw.finish()
     }
 
     @Test fun onlyKnownBinaryBuildsGetTheThirdRead() {
-        for(build in listOf(0x307,0x308,0x309,0x30a,0x30b,0x30c,0x30d,0x30e,0x30f,0x310,0x1030a,0x1030b,0x1030c,0x1030d,0x1030e)) {
+        for(build in listOf(0x307,0x308,0x309,0x30a,0x30b,0x30c,0x30d,0x30e,0x30f,0x310,0x1030a,0x1030b,0x1030c,0x1030d,0x1030e,0x1030f)) {
             val camera=link(build)
             val requests=mutableListOf<Int>()
             val log=mutableListOf<String>()
@@ -40,18 +40,19 @@ class LinkProbeTest {
             }
             assertEquals(when(build) {
                 0x308,0x309 -> listOf(2)
-                0x30a,0x30b,0x30c,0x30d,0x30e -> listOf(2,3)
+                0x30a,0x30b,0x30c,0x30d,0x30e,0x30f -> listOf(2,3)
                 else -> emptyList()
             },requests)
             assertEquals(requests.size,log.size)
             if(log.isNotEmpty()) assertTrue(log.first().startsWith("probe failures=0"))
-            if(build==0x30a || build==0x30b || build==0x30c || build==0x30d || build==0x30e) assertTrue(log.last().endsWith("result=observed"))
+            if(build==0x30a || build==0x30b || build==0x30c || build==0x30d || build==0x30e || build==0x30f) assertTrue(log.last().endsWith("result=observed"))
         }
         assertEquals("0.3.10-dev",link(0x30a).version)
         assertEquals("0.3.11-dev",link(0x30b).version)
         assertEquals("0.3.12-dev",link(0x30c).version)
         assertEquals("0.3.13-dev",link(0x30d).version)
-        assertEquals("0.3.14-dev",link().version)
+        assertEquals("0.3.14-dev",link(0x30e).version)
+        assertEquals("0.3.15-dev",link().version)
         assertEquals("0.3.16-dev",link(0x310).version)
     }
 
@@ -75,12 +76,13 @@ class LinkProbeTest {
         }
         assertNull(LinkProbe.describeMirror(data.copyOf(65),live))
         for(invalid in listOf(mirror(0 to 0x32525048),mirror(1 to boot+1),mirror(2 to 0x309),
-            mirror(2 to 0x30a),mirror(2 to 0x30b),mirror(2 to 0x30c),mirror(2 to 0x30d),mirror(2 to 0x1030d),mirror(2 to 0x1030e),mirror(3 to 4),mirror(3 to -1)))
+            mirror(2 to 0x30a),mirror(2 to 0x30b),mirror(2 to 0x30c),mirror(2 to 0x30d),mirror(2 to 0x30e),
+            mirror(2 to 0x1030d),mirror(2 to 0x1030e),mirror(2 to 0x1030f),mirror(3 to 4),mirror(3 to -1)))
             assertNull(LinkProbe.describeMirror(invalid,live))
         assertNull(LinkProbe.describeMirror(mirror(2 to 0x309),link(0x309)))
         assertNull(LinkProbe.describeMirror(mirror(1 to 0),live.copy(sequence=0)))
-        assertNull(LinkProbe.describeMirror(data,live.copy(version="0.3.13-dev")))
-        for(invalid in listOf(live.copy(sequence=0),live.copy(sequence=-1),live.copy(version="0.3.13-dev"))) {
+        assertNull(LinkProbe.describeMirror(data,live.copy(version="0.3.14-dev")))
+        for(invalid in listOf(live.copy(sequence=0),live.copy(sequence=-1),live.copy(version="0.3.14-dev"))) {
             var called=false
             LinkProbe.sample(invalid,{true},{called=true}) { _,_->called=true;64 }
             assertFalse(called)

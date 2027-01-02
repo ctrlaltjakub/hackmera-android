@@ -23,7 +23,7 @@ private fun cardMedia(path:String):Boolean {
     val parts=path.split('/')
     parts.forEach { it.checkedName() }
     val entry=Entry(path,path,0,0)
-    if(entry.privacyMarker) return true
+    if(entry.privacyMarker || entry.rotationMarker) return true
     val top=entry.key.substringBefore('/')
     if(parts.size==2 && top=="HMETA" && entry.ext=="HMR") return true
     if(parts.size>1 && (parts.size>3 || top !in mediaFolders || top=="HMETA" && parts.size>2)) return false
@@ -38,7 +38,8 @@ private fun manifest(drive:Drive,file:Entry):JSONObject {
 
 /** Import into private storage first. Never apply settings or firmware when recovering media. */
 object RestoreMedia {
-    internal data class Report(val imported:Int,val emptyCount:Int,val example:String?) {
+    internal data class Report(val imported:Int,val emptyCount:Int,val example:String?,
+                               val turns:Map<String,Int> = emptyMap()) {
         val summary:String get() {
             val count=if(imported==1) "Imported 1 original." else "Imported $imported originals."
             return when(emptyCount) {
@@ -149,9 +150,11 @@ object RestoreMedia {
 
     // Media-only ZIPs have no card identity. Use the already verified file
     // hashes in path order, independent of temporary names and ZIP ordering.
-    private fun archiveSource(checked:Map<String,String>):String {
+    private fun archiveSource(checked:Map<String,String>,index:Map<String,Entry>):String {
         val hash=MessageDigest.getInstance("SHA-256")
         for(key in checked.keys.sorted()) {
+            // An edit alone must not create another copy of an existing original.
+            if(index.getValue(key).rotationMarker) continue
             hash.update(key.toByteArray())
             hash.update(0.toByte())
             hash.update(checked.getValue(key).toByteArray())
@@ -179,14 +182,24 @@ object RestoreMedia {
             require(expected==null || actual==expected.optString(entry.path)) { "Damaged backup file · ${entry.name}" }
             checked[entry.key]=actual
         }
-        val origin=source ?: archiveSource(checked)
+        val origin=source ?: archiveSource(checked,index)
         val items=card.media.filter { it.size>0 }.map { card.mediaItem(it,origin) }
-        val report=Report(items.size,files.count { it.size==0L },files.firstOrNull { it.size==0L }?.name?.take(64))
+        val empty=files.filter { it.size==0L && !it.rotationMarker }
+        val report=Report(items.size,empty.size,empty.firstOrNull()?.name?.take(64))
         require(items.isNotEmpty()) { "${report.summary} No photo or video data could be recovered." }
+        val candidates=files.asSequence().filter { it.rotationMarker && it.size==52L }.map { it.base }.toHashSet()
+        val imported=mutableListOf<Item>()
+        val marked=mutableListOf<Pair<Item,Int>>()
         for((i,item) in items.withIndex()) {
             progress(.5f+.5f*i/items.size)
             try {
-                library.import(item,checked.getValue(item.file.key),item.record?.let { checked.getValue(it.key) })
+                val turn=card.archivedTurn(item.file,checked)
+                val saved=library.import(item,checked.getValue(item.file.key),item.record?.let { checked.getValue(it.key) })
+                if(candidates.isNotEmpty() && saved.file.base in candidates) imported+=saved
+                if(turn!=null && turn.digest==saved.digest) {
+                    val jpeg=saved.open().use { it.prefix(turn.size.toInt()) }
+                    if(turn==CardTurn.from(jpeg,turn.angle)) marked+=saved to turn.angle
+                }
             } catch(e:Exception) {
                 // Earlier verified items survive a later transfer failure.
                 if(e is java.util.concurrent.CancellationException || i==0 && report.emptyCount==0) throw e
@@ -194,7 +207,18 @@ object RestoreMedia {
                     "Stopped at ${item.file.name.take(64)}. The backup is unchanged.",e)
             }
         }
-        return report
+        if(marked.isEmpty()) return report
+        val pairs=verifiedPairs(imported)
+        val turns=mutableMapOf<String,Int>()
+        val conflicts=mutableSetOf<String>()
+        for((photo,angle) in marked) {
+            // Only independent capture evidence can extend a JPEG edit to RAW.
+            for(key in listOfNotNull(photo.rotationKey,pairs[photo.key]?.rotationKey)) {
+                val previous=turns.put(key,angle)
+                if(previous!=null && previous!=angle) conflicts+=key
+            }
+        }
+        return report.copy(turns=turns-conflicts)
     }
 
     private abstract class ReadOnly:Drive {

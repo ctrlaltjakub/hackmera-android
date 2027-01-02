@@ -1,7 +1,8 @@
 {
   "v008": {
-    "version": "0.3.14-dev",
+    "version": "0.3.15-dev",
     "previous": {
+      "5b94e2420bfd6438e11c669465a4e839a2779eb1418abc9c820733021690ae37": "0.3.14-dev",
       "27e6b66a2b7d05d28a0172c828c90ddf5344189ee27b74bc4f2ef33fa2e71d66": "0.3.13-dev",
       "26b510e5fd1cfecb94a771d0609ffd0b1980211afff8427b5a4f06c49fc3ab44": "0.3.12-dev",
       "4bddf521d66b5dd70ae8a4b65aba815d6c2877c6d7a61552f3b17b35eab2b55b": "0.3.11-dev",
@@ -26,7 +27,7 @@
       "0bdd5797d1cb4efc07c4f6a56ce10a5ca09d779152fca61d6a389ab7e462db6f": "0.2.5-dev",
       "45c744b9377acd6b9ee7bd93e57951372b7b0fa4fe1281122428311c02c0b15d": "0.2.6-dev"
     },
-    "sha256": "5b94e2420bfd6438e11c669465a4e839a2779eb1418abc9c820733021690ae37"
+    "sha256": "afb9213ea84fe125b22b9a963c027c004a44f8db85ce9ef2ee3953300a424633"
   },
   "v012": {
     "version": "0.2.7-dev",

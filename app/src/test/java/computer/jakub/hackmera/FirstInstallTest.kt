@@ -524,6 +524,11 @@ class FirstInstallTest {
     }
 
     @Test fun previousAppInstallationNeedsTheExactEarlierModuleAndLiveBuild()=runBlocking {
+        verifyStartup(0x30e)
+        verifyStartup(0x30e,delayed=true)
+    }
+
+    @Test fun installationFrom0313StillNeedsTheExactEarlierModuleAndLiveBuild()=runBlocking {
         verifyStartup(0x30d)
         verifyStartup(0x30d,delayed=true)
     }

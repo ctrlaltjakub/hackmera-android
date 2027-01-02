@@ -29,17 +29,29 @@ internal fun transfer(
 
 data class Backup(val file: File, val count: Int, val total: Long, val full: Boolean)
 
+// A reused picture number identifies a possible marker only. Callers must
+// compare the result with CardTurn.from() on the JPEG they actually copied.
+internal fun Card.archivedTurn(photo:Entry,checked:Map<String,String>?=null):CardTurn? {
+    if(photo.type!=MediaType.PHOTO || photo.key!="DCIM/${photo.base}.JPG") return null
+    val marker=index["HMETA/${photo.base}.ROT"] ?: return null
+    if(!marker.rotationMarker || marker.size!=52L) return null
+    val bytes=drive.read(marker,52)
+    require(checked==null || checked[marker.key]==bytes.sha256()) { "Backup has changed · ${marker.name}" }
+    return CardTurn.parse(bytes)?.takeIf { it.size==photo.size }
+}
+
 object Archives {
     private val extras = setOf("HACK.BIN","HACKLOG.TXT","HACKMERA.DAT","HMLINK.ID","HMST0.DAT","HMST1.DAT","HMINTRO.DAT",
         "HMVOL.TXT","RAWPAIR.TXT")+NativeSettings.names+ModificationEvidence.supportFiles
     private fun files(card: Card,full: Boolean):List<Entry> {
         if(full) return card.files.filter {
-            it.type!=null || it.key in extras || it.privacyMarker || it.key.startsWith("HMETA/") && it.ext=="HMR"
+            it.type!=null || it.key in extras || it.privacyMarker || it.rotationMarker && it.size==52L ||
+                it.key.startsWith("HMETA/") && it.ext=="HMR"
         }.sortedBy { it.key }
         // On the hybrid camera the 100-byte settings record is part of the
         // photograph. Without it a restored JPEG cannot verify its RAW partner.
         return buildList {
-            addAll(card.files.filter { it.privacyMarker })
+            addAll(card.files.filter { it.privacyMarker || it.rotationMarker && it.size==52L })
             for(f in card.media) {
                 add(f)
                 if(f.size>0 && f.type==MediaType.PHOTO) card.mediaItem(f,"").record?.let { add(it) }
@@ -50,7 +62,7 @@ object Archives {
     // Write inside the private archive directory so the phone can never back up to the camera itself.
     fun save(card: Card, releases: ReleaseIndex, folder: File, full: Boolean, progress: (Float) -> Unit): Backup {
         val src = files(card,full)
-        require(src.isNotEmpty()) { "There are no files to back up." }
+        require(src.any { !it.rotationMarker }) { "There are no files to back up." }
         require(src.all { it.size>=0 }) { "The card didn't report all file sizes. Try reconnecting it." }
         val sum = src.sumOf { it.size }
         check(folder.mkdirs() || folder.isDirectory)
@@ -70,6 +82,9 @@ object Archives {
         try {
             val included=ArrayList<Entry>(src.size)
             val hashes=JSONObject()
+            // DCIM sorts before HMETA. Retain the tiny verified markers,
+            // never a second copy of the photos or a second USB photo read.
+            val turns=mutableMapOf<String,CardTurn>()
             val receipt=JSONObject().put("schema",1).put("kind","card").put("sha256",hashes)
                 .put("source",(card.link?:card.drive.id).toByteArray().sha256()).put("link",card.link).put("created",System.currentTimeMillis())
                 // A restored Kodak camera can still carry the previous module.
@@ -80,7 +95,24 @@ object Archives {
                     zip.setLevel(Deflater.NO_COMPRESSION)
                     for(f in src) {
                         f.path.split('/').forEach { it.checkedName() }
-                        val stream=if(!full && f.ext=="HMR") {
+                        val turn=card.archivedTurn(f)
+                        val stream=if(turn!=null) {
+                            // CardTurn.parse caps the matching JPEG at 16 MiB.
+                            val jpeg=card.drive.open(f).use { input ->
+                                input.prefix(turn.size.toInt()).also {
+                                    check(it.size.toLong()==f.size && input.read()==-1) { "A photo changed during backup." }
+                                }
+                            }
+                            if(turn==CardTurn.from(jpeg,turn.angle)) turns[f.base]=turn
+                            jpeg.inputStream()
+                        } else if(f.rotationMarker) {
+                            val verified=turns.remove(f.base)
+                            if(verified==null) {
+                                advance(f.size*2)
+                                continue
+                            }
+                            verified.bytes().inputStream()
+                        } else if(!full && f.ext=="HMR") {
                             val bytes=card.drive.read(f,100)
                             val owner=card.index.getValue("DCIM/${f.base}.JPG")
                             if(Capture.fromRecord(bytes,owner.size)==null) {
@@ -122,9 +154,9 @@ object Archives {
             check(src==files(after,full) && card.link==after.link && card.config==after.config) {
                 "The card changed before verification. Please try again."
             }
-            // Other projects can rewrite a settings file in place, keeping
-            // its length and timestamp. Verify it directly before publishing.
-            if(full) for(f in included) if(f.key in ModificationEvidence.supportFiles) {
+            // Settings and rotation markers can change in place without a
+            // size or timestamp change. Recheck their bytes before publishing.
+            for(f in included) if(f.rotationMarker || full && f.key in ModificationEvidence.supportFiles) {
                 val current=card.drive.open(f).use { transfer(it,null,f.size) }
                 check(current==hashes.getString(f.path)) { "The card changed before verification. Please try again." }
             }

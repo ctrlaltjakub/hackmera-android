@@ -47,15 +47,16 @@ class HybridStatusTest {
         assertFalse(s.matches(card.copy(log=record.replace("Link ","Older "))))
         assertFalse(s.matches(card.copy(config=cfg.copy(fingerprint=cfg.fingerprint!!+1))))
     }
-    @Test fun latestSevenBinaryBuildsMatchTheReleaseIndex() {
+    @Test fun latestEightBinaryBuildsMatchTheReleaseIndex() {
         val index=ReleaseIndex(File("src/main/assets/legacy.json").readText())
         val pinned=listOf(HybridKit.MODULE_038,HybridKit.MODULE_039,HybridKit.MODULE_0310,
-            HybridKit.MODULE_0311,HybridKit.MODULE_0312,HybridKit.PREVIOUS_MODULE,HybridKit.MODULE)
-        for(build in 0x308..0x30e) {
+            HybridKit.MODULE_0311,HybridKit.MODULE_0312,HybridKit.MODULE_0313,
+            HybridKit.PREVIOUS_MODULE,HybridKit.MODULE)
+        for(build in 0x308..0x30f) {
             val camera=HybridStatus.read(response(build)).camera
             val software=checkNotNull(index[pinned[build-0x308]])
             assertEquals(camera.version,software.version)
-            assertEquals(build==0x30e,software.current)
+            assertEquals(build==0x30f,software.current)
             if(software.current) assertEquals(HybridKit.BUILD,camera.build)
             else assertEquals(HybridKit.previousLinks[camera.version],camera.build)
         }

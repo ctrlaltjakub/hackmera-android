@@ -15,7 +15,8 @@ class ProbeTimingTest {
         assertTrue(ProbeTiming.supports(0x30cL))
         assertTrue(ProbeTiming.supports(0x30dL))
         assertTrue(ProbeTiming.supports(0x30eL))
-        for(build in listOf(0L,0x307L,0x30fL,0x310L,0x10309L,-1L))
+        assertTrue(ProbeTiming.supports(0x30fL))
+        for(build in listOf(0L,0x307L,0x310L,0x10309L,0x1030fL,-1L))
             assertFalse(ProbeTiming.supports(build))
     }
 

@@ -87,29 +87,32 @@ fun verifiedPairs(items:List<Item>,checkActive:()->Unit={}):Map<String,Item> {
     return result
 }
 
+// A moved RAW and its JPEG can live on different devices. Keep all matches
+// so that callers can reject a receipt which isn't unique in both directions.
+internal fun movedPhotoPartners(dir:File):Map<String,Set<String>> {
+    if(!dir.exists()) return emptyMap()
+    check(Files.isDirectory(dir.toPath(),NOFOLLOW_LINKS))
+    val fileName=Regex("[0-9a-f]{64}-[0-9a-f]{64}")
+    val links=mutableMapOf<String,MutableSet<String>>()
+    for(file in checkNotNull(dir.listFiles())) {
+        if(!fileName.matches(file.name)) continue
+        check(Files.isRegularFile(file.toPath(),NOFOLLOW_LINKS) && file.length()==0L)
+        val (negative,photo)=file.name.split('-')
+        links.getOrPut(negative) { mutableSetOf() }.add(photo)
+        links.getOrPut(photo) { mutableSetOf() }.add(negative)
+    }
+    return links
+}
+
 // Hybrid firmware writes the JPEG and RAW in sequence. A time close to
 // the JPEG is only a veto against a different shot, never proof of a pair.
 // Prefer the two content hashes recorded when the RAW moved to the phone.
 private class PairHistory {
     private val byFolder=mutableMapOf<File,Map<String,Set<String>>>()
-    private val fileName=Regex("[0-9a-f]{64}-[0-9a-f]{64}")
 
     private fun partners(item:Item):Map<String,Set<String>> {
         val root=item.local?.parentFile?.parentFile ?: return emptyMap()
-        return byFolder.getOrPut(root) {
-            val dir=File(root,".privacy/.moved")
-            if(!dir.exists()) return@getOrPut emptyMap()
-            check(Files.isDirectory(dir.toPath(),NOFOLLOW_LINKS))
-            val links=mutableMapOf<String,MutableSet<String>>()
-            for(file in checkNotNull(dir.listFiles())) {
-                if(!fileName.matches(file.name)) continue
-                check(Files.isRegularFile(file.toPath(),NOFOLLOW_LINKS) && file.length()==0L)
-                val (negative,photo)=file.name.split('-')
-                links.getOrPut(negative) { mutableSetOf() }.add(photo)
-                links.getOrPut(photo) { mutableSetOf() }.add(negative)
-            }
-            links
-        }
+        return byFolder.getOrPut(root) { movedPhotoPartners(File(root,".privacy/.moved")) }
     }
 
     fun accepts(photo:Item,raw:Item,active:()->Unit):Boolean {

@@ -25,9 +25,9 @@ internal class ImportStatus {
 
     // One byte comparison supplies both sides of the timeline. Keep a
     // verified photo together even if its capture record still needs importing.
-    suspend fun gallery(items:List<Item>,phone:List<Item>,stars:Boolean,
+    suspend fun gallery(items:List<Item>,phone:List<Item>,stars:Boolean,legacyTurns:Boolean=false,
                         active:()->Boolean,found:(Item,String,Item?,Boolean)->Unit) =
-        match(items,phone,stars,active) { item,m -> if(m!=null) found(item,m.hash,m.phone,m.imported) }
+        match(items,phone,stars,active,legacyTurns=legacyTurns) { item,m -> if(m!=null) found(item,m.hash,m.phone,m.imported) }
 
     // Work on just the size/type buckets requested. One scan even if every
     // RAW file has the same length. Unknown is never presented as absent.
@@ -60,7 +60,7 @@ internal class ImportStatus {
     }
 
     private suspend fun match(items:List<Item>,phone:List<Item>,always:Boolean,
-                              active:()->Boolean,finished:()->Boolean={false},found:(Item,Match?)->Unit) {
+                              active:()->Boolean,finished:()->Boolean={false},legacyTurns:Boolean=false,found:(Item,Match?)->Unit) {
         val known=phone.groupBy { it.digest }
         val sizes=phone.mapTo(hashSetOf()) { it.file.size }
         val job=currentCoroutineContext()
@@ -72,7 +72,8 @@ internal class ImportStatus {
             if(finished()) break
             guard()
             if(item.file.size<=0) { if(always) found(item,null);continue }
-            val result=if(!always && item.file.size !in sizes) Match("",null,false) else lock.withLock {
+            val check=always || legacyTurns && item.type!=MediaType.VIDEO
+            val result=if(!check && item.file.size !in sizes) Match("",null,false) else lock.withLock {
                 if(camera!==item.card || library!==phone) {
                     checked.clear()
                     camera=item.card

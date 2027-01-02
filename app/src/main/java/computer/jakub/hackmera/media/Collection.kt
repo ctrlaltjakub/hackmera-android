@@ -390,13 +390,17 @@ class Collection(internal val folder: File) {
             return true
         }
 
-        fun copy(part:Part,shot:List<Expected>,checkActive:()->Unit) {
+        fun copy(part:Part,shot:List<Expected>,checkActive:()->Unit,priorTurn:CardTurn?=null) {
             checkActive()
             verify()
             checkActive()
             val dir=directory(part.path.substringBeforeLast('/'))
             val name=part.path.substringAfterLast('/')
-            check(drive.lookup(dir,name)==null)
+            val previous=drive.lookup(dir,name)
+            if(priorTurn==null) check(previous==null)
+            else check(previous!=null && previous==known[part.key] && previous.rotationMarker &&
+                previous.size==52L && known.values.count { it.token==previous.token }==1 &&
+                (drive !is AndroidDrive || drive.removableFile(previous)))
             val tmpName="HM"+UUID.randomUUID().toString().take(6)+".TMP"
             check(drive.lookup(dir,tmpName)==null)
             val temp=drive.create(dir,tmpName)
@@ -431,6 +435,15 @@ class Collection(internal val folder: File) {
                 }
                 throw e
             }
+            // Only a verified HRT1 marker can be replaced. The new copy and
+            // its associated JPEG have both been checked before this point.
+            if(previous!=null) {
+                check(drive.read(previous,52).contentEquals(checkNotNull(priorTurn).bytes()))
+                checkpoint()
+                drive.delete(previous)
+                known.remove(previous.key)
+                verify(temp,part.size)
+            }
             // Once rename starts, only verify. A canceled operation may
             // already have published a complete, usable original.
             val saved=drive.rename(temp,name)
@@ -439,6 +452,25 @@ class Collection(internal val folder: File) {
             tokens.add(saved.token)
             checkActive()
         }
+    }
+
+    internal fun writeTurns(card:Card,changes:List<TurnChange>,releases:ReleaseIndex,active:()->Unit) {
+        if(changes.isEmpty()) return
+        val batch=ReturnBatch(card,releases)
+        check(folder.mkdirs() || folder.isDirectory)
+        for((photo,previous,desired) in changes) {
+            active()
+            check(card.index[photo.key]==photo && photo.capturePath!=null && photo.size==desired.size)
+            val path="HMETA/${photo.base}.ROT"
+            val bytes=desired.bytes()
+            val file=File.createTempFile(".turn-",".tmp",folder)
+            try {
+                file.writeBytes(bytes)
+                batch.copy(Part(path,file,bytes.size.toLong(),bytes.sha256()),
+                    listOf(Expected(photo.path,photo.size,desired.digest)),active,previous)
+            } finally { file.delete() }
+        }
+        batch.verify()
     }
 
     /** A mark takes effect on the phone first. Clearing a mark reverses the

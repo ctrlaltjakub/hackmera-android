@@ -70,7 +70,13 @@ internal class ConnectionSync {
         // A stock camera can carry a card with old Hackmera files. Require
         // both an observed mount and a current, matching startup to erase.
         fun moveReady(card:Card,observed:Boolean,link:HybridStatus?):Boolean =
-            observed && !writesBlocked(card) && card.installed && card.writable &&
+            observed && rotationReady(card,link)
+
+        // Angle edits add a tiny companion file and leave both originals alone.
+        // A live startup match and the mounted USB root also work when Android
+        // reopens the app while the camera is already plugged in.
+        fun rotationReady(card:Card,link:HybridStatus?):Boolean =
+            !writesBlocked(card) && card.installed && card.writable &&
             card.software?.family==BuildFamily.EARLY && card.modifications.warning==null &&
             link!=null && FirstInstall.matchesStartup(card,link) && link.phase in setOf(1,4) &&
             link.camera.cardWriteWarning==null

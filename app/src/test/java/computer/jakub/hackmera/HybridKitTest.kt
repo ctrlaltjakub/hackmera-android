@@ -28,6 +28,7 @@ class HybridKitTest {
         val module=kit.module(match)
         assertEquals(65536,module.size)
         assertEquals(HybridKit.MODULE,module.digest)
+        assertTrue(module.copy().toString(Charsets.ISO_8859_1).contains(HybridKit.VERSION+"\u0000"))
         module.copy().fill(0)
         assertEquals(module.digest,module.copy().sha256())
         for(size in listOf(0,1,OriginalProgram.LENGTH-1,OriginalProgram.LENGTH,OriginalProgram.CHIP,OriginalProgram.CHIP+1)) {

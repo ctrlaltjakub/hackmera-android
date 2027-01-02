@@ -13,7 +13,8 @@ internal object LinkProbe {
         (link.build==0x30bL && link.version=="0.3.11-dev") ||
         (link.build==0x30cL && link.version=="0.3.12-dev") ||
         (link.build==0x30dL && link.version=="0.3.13-dev") ||
-        (link.build==0x30eL && link.version=="0.3.14-dev")
+        (link.build==0x30eL && link.version=="0.3.14-dev") ||
+        (link.build==0x30fL && link.version=="0.3.15-dev")
 
     fun sample(link:CameraReport,current:()->Boolean,record:(String)->Unit,read:(Int,ByteArray)->Int) {
         if(!ProbeTiming.supports(link.build) || link.version!="0.3.${link.build and 255L}-dev" ||

@@ -582,6 +582,10 @@ class HybridRestoreTest {
     }
 
     @Test fun exactPreviousRestoreRecordCanBeClearedWithoutAllowingANewRestore()=runBlocking {
+        verifyEarlierRestore(0x30e)
+    }
+
+    @Test fun exact0313RestoreRecordCanStillBeClearedWithoutAllowingANewRestore()=runBlocking {
         verifyEarlierRestore(0x30d)
     }
 

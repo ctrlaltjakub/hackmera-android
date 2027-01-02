@@ -137,6 +137,11 @@ class ConnectionSyncTest {
         assertTrue(ready())
         assertTrue(ConnectionSync.importReady(card,false,status))
         assertTrue(ConnectionSync.moveReady(card,true,status))
+        assertTrue(ConnectionSync.rotationReady(card,status))
+        assertFalse(ConnectionSync.rotationReady(card,null))
+        assertFalse(ConnectionSync.rotationReady(card,status.copy(phase=3)))
+        assertFalse(ConnectionSync.rotationReady(card.copy(afterRestore=true),status))
+        assertFalse(ConnectionSync.rotationReady(card.copy(log=record.replace("0000000f","0000000e")),status))
         assertFalse(ConnectionSync.moveReady(card,true,null))
         assertFalse(ConnectionSync.moveReady(card,true,status.copy(camera=status.camera.copy(flags=44))))
         assertFalse(ConnectionSync.moveReady(card,false,status))
@@ -157,6 +162,7 @@ class ConnectionSyncTest {
             val file=Entry(name,name,64,10)
             val blocked=card.copy(index=mapOf(file.key to file))
             assertTrue(name,ConnectionSync.blocked(blocked))
+            assertFalse(name,ConnectionSync.rotationReady(blocked,status))
             assertFalse(ready(blocked))
         }
     }

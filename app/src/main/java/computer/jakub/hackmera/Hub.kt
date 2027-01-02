@@ -443,6 +443,9 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
     internal var oldRawCopies by mutableStateOf(false)
         private set
     private suspend fun showPhone(items:List<Item>) {
+        try { rotations.linkMoved(photos.privacy) }
+        catch(e:CancellationException) { throw e }
+        catch(_:Exception) { note("Couldn’t check rotations for moved RAWs. Reopen the library to retry.") }
         val hasOldRaws=items.any { it.type==MediaType.RAW && it.hasSharedReceipt() }
         val bin=photos.recentlyDeleted()
         withContext(Dispatchers.Main.immediate) { phone=items;deleted=bin;oldRawCopies=hasOldRaws }
@@ -1058,15 +1061,20 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                                       found:(Item,String,Item?,Boolean)->Unit) {
         val current=this.card
         val local=this.phone
+        val legacy=withContext(Dispatchers.IO) { rotations.needsCandidates(phone) }
+        val candidates=hashSetOf<String>()
         withContext(Dispatchers.Main.immediate) {
             val links=rotations.Transfers()
             try {
-                imports.gallery(items,phone,starred.isNotEmpty(),{ this@Hub.card===current && this@Hub.phone===local }) {
+                imports.gallery(items,phone,starred.isNotEmpty(),legacy,{ this@Hub.card===current && this@Hub.phone===local }) {
                     item,hash,copy,saved ->
                     if(copy!=null && current===camera) links.verified(item,copy)
+                    if(legacy && item.type!=MediaType.VIDEO && hash.isNotEmpty()) candidates.add(hash)
                     found(item,hash,copy,saved)
                 }
             } finally { links.flush() }
+            if(current===camera && candidates.isNotEmpty() &&
+                withContext(Dispatchers.IO) { rotations.matchCandidates(candidates) }) turnVersion++
         }
     }
 
@@ -1187,7 +1195,11 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                 }
                 else -> error("Choose a backup first.")
             }
-            if(galleryPublic && syncRoll(photos.scan(migrate=false).filter { it.digest !in previous })>0) rollFailure()
+            for((key,angle) in restored.turns) rotations.recoverArchive(key,angle)
+            if(galleryPublic && syncRoll(photos.scan(migrate=false).filter {
+                it.digest !in previous || it.rotationKey in restored.turns
+            })>0) rollFailure()
+            if(restored.turns.isNotEmpty()) withContext(Dispatchers.Main.immediate) { turnVersion++ }
             restored
         }) { report ->
             if(report.emptyCount>0) problem="${report.summary} The backup is unchanged. See Gallery."
@@ -1315,15 +1327,20 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         }) { useFrame(it);done() }
     }
 
+    private var turnVersion by mutableLongStateOf(0L)
     fun rotation(key:String)=rotations.get(key)
     fun rotate(key:String,partner:String?=null) {
         if(!phoneLibrary.requireReady()) return
         val changed=rotations.rotate(key,partner)
+        turnVersion++
         if(!galleryPublic) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val affected=phone.filter { it.type==MediaType.PHOTO && rotations.affected(it.rotationKey,changed) }
-            if(syncRoll(affected)>0) rollFailure()
-        }
+        viewModelScope.launch(Dispatchers.IO) { publishTurns(changed) }
+    }
+
+    private suspend fun publishTurns(changed:Set<String>) {
+        if(!galleryPublic || changed.isEmpty()) return
+        val affected=phone.filter { it.type==MediaType.PHOTO && rotations.affected(it.rotationKey,changed) }
+        if(syncRoll(affected)>0) rollFailure()
     }
 
 
@@ -1610,7 +1627,8 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
     }
 
     private data class Opportunity(val address:String?,val blocked:Boolean,val ready:Boolean,
-                                   val media:Boolean,val clock:Boolean,val move:Boolean)
+                                   val media:Boolean,val clock:Boolean,val move:Boolean,
+                                   val turns:Card?,val revision:Long)
     private fun opportunity():Opportunity {
         val c=card
         val blocked=!softwareIdle || updates.pending!=null || live.identityMode || live.transferring ||
@@ -1623,11 +1641,17 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
             ConnectionSync.importReady(c,sawConnection,live.link)
         val move=galleryReady && phoneLibrary.ready && moveArmed && c!=null && c.raw>0 && canWriteCard &&
             ConnectionSync.moveReady(c,sawConnection,live.link)
-        return Opportunity(syncAddress,blocked,ready,media,clock,move)
+        val turns=c?.takeIf { galleryReady && phoneLibrary.ready && canWriteCard && !blocked &&
+            ready && it.photos>0 && ConnectionSync.rotationReady(it,live.link) }
+        return Opportunity(syncAddress,blocked,ready,media,clock,move,turns,turnVersion)
     }
     init {
         viewModelScope.launch {
+            var checked:Card?=null
+            var synced:Map<String,Int>?=null
+            var revision=-1L
             snapshotFlow { opportunity() }.collect { event ->
+                if(event.address==null) checked=null
                 val address=event.address ?: return@collect
                 if(event!=opportunity()) return@collect
                 when(val action=connectionSync.next(address,event.blocked,event.ready,event.media,event.clock,event.move)) {
@@ -1644,10 +1668,85 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                             snapshotFlow { live.syncing }.first { !it }
                         }) {}
                     }
-                    null -> Unit
+                    null -> {
+                        val camera=event.turns ?: return@collect
+                        if(checked===camera && revision==event.revision) return@collect
+                        // Coalesce quick taps. Other work (including an import)
+                        // always gets first use of the camera connection.
+                        delay(350)
+                        if(event!=opportunity() || card!==camera) return@collect
+                        val local=phone
+                        val edits=withContext(Dispatchers.IO) { rotations.forCard(local) }
+                        if(event!=opportunity() || card!==camera) return@collect
+                        if(checked!==camera) synced=null
+                        checked=camera
+                        revision=event.revision
+                        // Only the first pass needs to read angles from the card.
+                        // Do not re-read every photo for each tap when older camera
+                        // originals (or their moved RAWs) aren't on this phone.
+                        val previous=synced
+                        val pending=if(previous==null) edits else edits.filter { (id,angle) -> previous[id]!=angle }
+                        if(pending.isEmpty() && (previous!=null || camera.files.none { it.rotationMarker })) {
+                            synced=edits
+                            return@collect
+                        }
+                        syncTurns(camera,address,local,pending,event.revision,previous==null) {
+                            checked=it
+                            synced=edits
+                        }
+                    }
                 }
             }
         }
+    }
+
+    private fun syncTurns(camera:Card,address:String,local:List<Item>,edits:Map<String,Int>,
+                          revision:Long,initial:Boolean,checked:(Card?)->Unit) {
+        runTask("Syncing photo rotations",{
+            val job=currentCoroutineContext()
+            val usb=app.getSystemService(UsbManager::class.java)
+            fun attached()=cameraRoot(app,camera) && cameraAddress(usb.deviceList.values.toList())==address
+            fun active() {
+                job.ensureActive()
+                requireSameCard(camera)
+                check(cameraMounted && !paused && !ejected && softwareIdle && !live.transferring &&
+                    !live.syncing && syncAddress==address && ConnectionSync.rotationReady(camera,live.link)) {
+                    "Rotation saved on the phone. Reconnect the Charmera to sync."
+                }
+            }
+            if(!attached()) return@runTask false
+            val plan=camera.planTurns(local,edits,initial,::active)
+            if(turnVersion!=revision) return@runTask false
+            if(plan.incoming.isNotEmpty()) {
+                val angles=plan.incoming.toMutableMap()
+                // Verify each side separately. A RAW may share a number with
+                // a different exposure, including another card's JPEG.
+                for(side in listOf(local,galleryItems(camera))) {
+                    val matching=side.filter { it.type==MediaType.PHOTO &&
+                        (if(it.card==null) it.digest in angles else "HMETA/${it.file.base}.ROT" in camera.index) }
+                    val groups=matching.mapTo(hashSetOf()) { it.group }
+                    val pairs=verifiedPairs(side.filter { it.group in groups },::active)
+                    for(photo in matching) {
+                        val raw=pairs[photo.key] ?: continue
+                        val id=photo.digest.ifEmpty { photo.readImage { Unit }.second.removePrefix("original:") }
+                        val angle=angles[id] ?: continue
+                        angles[raw.digest.ifEmpty { raw.readImage { Unit }.second.removePrefix("original:") }]=angle
+                    }
+                }
+                active()
+                publishTurns(rotations.adoptCard(angles))
+            }
+            if(turnVersion!=revision) return@runTask false
+            if(plan.changes.isNotEmpty()) {
+                check(attached()) { "Reconnect the Charmera to sync rotations." }
+                try {
+                    photos.writeTurns(camera,plan.changes,releases,::active)
+                } finally {
+                    refreshPrivacy(camera)
+                }
+            }
+            true
+        }) { completed -> if(completed) checked(card) }
     }
 
     private val volumes=VolumeTracker()
@@ -1752,7 +1851,9 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         // permission prompts and temporary mount changes on this attachment.
         if(devices.none { it.deviceName==presentedCard?.substringBefore('|') }) presentedCard=null
         val candidate=cameraGrants.attached(address,connected,sawConnection)
-        cameraMounted=candidate!=null && (automaticImport || moveArmed || automaticClock) && card?.let { cameraRoot(app,it) }==true
+        // A manual rotation must reach the mounted camera even when automatic
+        // import, RAW moves and clock sync are all disabled.
+        cameraMounted=candidate!=null && card?.let { cameraRoot(app,it) }==true
         attachedCard=candidate
         val activeTree=opening ?: (card?.drive as? AndroidDrive)?.tree
         val switched=candidate!=null && activeTree?.cameraRootId()?.let { it!=candidate.volume }==true

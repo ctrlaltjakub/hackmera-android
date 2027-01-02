@@ -43,13 +43,14 @@ internal class OriginalProgram private constructor(private val program:ByteArray
  * file picker here. A matching input image cannot prove a camera's identity. */
 internal class HybridKit private constructor(private val loader:ByteArray,private val extension:ByteArray) {
     companion object {
-        const val VERSION="0.3.14-dev"
-        const val BUILD=0x30eL
+        const val VERSION="0.3.15-dev"
+        const val BUILD=0x30fL
         val previousLinks=mapOf(
             "0.3.1-dev" to 0x301L,"0.3.2-dev" to 0x302L,"0.3.3-dev" to 0x303L,
             "0.3.4-dev" to 0x304L,"0.3.5-dev" to 0x305L,"0.3.6-dev" to 0x306L,
             "0.3.7-dev" to 0x307L,"0.3.8-dev" to 0x308L,"0.3.9-dev" to 0x309L,
-            "0.3.10-dev" to 0x30aL,"0.3.11-dev" to 0x30bL,"0.3.12-dev" to 0x30cL,"0.3.13-dev" to 0x30dL
+            "0.3.10-dev" to 0x30aL,"0.3.11-dev" to 0x30bL,"0.3.12-dev" to 0x30cL,"0.3.13-dev" to 0x30dL,
+            "0.3.14-dev" to 0x30eL
         )
         fun stampMenu(version:String?)=version==VERSION || version!=null && version in previousLinks
         fun remoteMenu(version:String?)=version==VERSION || (previousLinks[version] ?: 0L)>=0x304L
@@ -68,10 +69,11 @@ internal class HybridKit private constructor(private val loader:ByteArray,privat
         const val MODULE_0310="29082e284282567d3060d7aa09ffa85200cd8a044b7b384979218019f15e4534"
         const val MODULE_0311="4bddf521d66b5dd70ae8a4b65aba815d6c2877c6d7a61552f3b17b35eab2b55b"
         const val MODULE_0312="26b510e5fd1cfecb94a771d0609ffd0b1980211afff8427b5a4f06c49fc3ab44"
-        const val PREVIOUS_MODULE="27e6b66a2b7d05d28a0172c828c90ddf5344189ee27b74bc4f2ef33fa2e71d66"
-        const val MODULE="5b94e2420bfd6438e11c669465a4e839a2779eb1418abc9c820733021690ae37"
+        const val MODULE_0313="27e6b66a2b7d05d28a0172c828c90ddf5344189ee27b74bc4f2ef33fa2e71d66"
+        const val PREVIOUS_MODULE="5b94e2420bfd6438e11c669465a4e839a2779eb1418abc9c820733021690ae37"
+        const val MODULE="afb9213ea84fe125b22b9a963c027c004a44f8db85ce9ef2ee3953300a424633"
         fun recoveryModule(digest:String)=digest==MODULE || digest==PREVIOUS_MODULE ||
-            digest==MODULE_0312 || digest==MODULE_0311 || digest==MODULE_0310 || digest==MODULE_039 || digest==MODULE_038 ||
+            digest==MODULE_0313 || digest==MODULE_0312 || digest==MODULE_0311 || digest==MODULE_0310 || digest==MODULE_039 || digest==MODULE_038 ||
             digest==MODULE_037 || digest==MODULE_036 || digest==MODULE_035 ||
             digest==MODULE_034 || digest==MODULE_033 || digest==MODULE_032
         const val LOADER="e7fc1eaa9dd1c6a9b44d4f17b9a89545b2fb381715ffc3f9ceb53e733d411810"

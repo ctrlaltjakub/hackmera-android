@@ -11,7 +11,7 @@ import org.junit.rules.TemporaryFolder
 
 /** Pin the expected release independently of the bundled code. */
 internal object HybridFixtures {
-    const val CURRENT=0x30e
+    const val CURRENT=0x30f
     const val FUTURE=CURRENT+1
     fun version(build:Int)="0.3.${build-0x300}-dev"
     fun assertCurrent(status:HybridStatus) {
@@ -33,7 +33,8 @@ internal object HybridFixtures {
         0x30a to Earlier("HACKMERA_MODULE_0310",HybridKit.MODULE_0310),
         0x30b to Earlier("HACKMERA_MODULE_0311",HybridKit.MODULE_0311),
         0x30c to Earlier("HACKMERA_MODULE_0312",HybridKit.MODULE_0312),
-        0x30d to Earlier("HACKMERA_PREVIOUS_MODULE",HybridKit.PREVIOUS_MODULE)
+        0x30d to Earlier("HACKMERA_MODULE_0313",HybridKit.MODULE_0313),
+        0x30e to Earlier("HACKMERA_PREVIOUS_MODULE",HybridKit.PREVIOUS_MODULE)
     )
     fun priorCardModule(build:Int):ByteArray {
         val (variable,digest)=earlier.getValue(build)
@@ -159,6 +160,9 @@ class HybridUpdateTest {
         assertEquals(modules.keys.associate { HybridFixtures.version(it) to it.toLong() },HybridKit.previousLinks)
         assertEquals(Software(BuildFamily.EARLY,HybridKit.VERSION,true),shipped[HybridKit.MODULE])
         assertTrue(HybridKit.recoveryModule(HybridKit.MODULE))
+        // alpha19 must be recognized as an earlier card even without a fixture on disk.
+        assertEquals(Software(BuildFamily.EARLY,"0.3.14-dev",false),
+            shipped["5b94e2420bfd6438e11c669465a4e839a2779eb1418abc9c820733021690ae37"])
         assertEquals((0x302 until HybridFixtures.CURRENT).toSet(),HybridFixtures.earlier.keys)
         for((build,module) in HybridFixtures.earlier) {
             assertEquals(Software(BuildFamily.EARLY,HybridFixtures.version(build),false),shipped[module.digest])
