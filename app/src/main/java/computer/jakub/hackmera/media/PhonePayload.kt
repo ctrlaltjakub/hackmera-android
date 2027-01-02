@@ -32,7 +32,8 @@ internal data class PhonePayload(val size:Long,val digest:String,val public:Publ
             require(name.isNotEmpty() && name.length<=255 && !name.contains('/') && !name.contains('\\') &&
                 name!="." && name!=".." && name.none { it.code<32 })
             require(Regex("content://media/(external|external_primary)/"+
-                (if(video) "video" else "images")+"/media/[1-9][0-9]{0,18}").matches(uri))
+                (if(video) "video" else "images")+"/media/[1-9][0-9]{0,18}").matches(uri) ||
+                galleryDocument(uri,video,name))
         }
         val directory get()=if(video) "Movies/Hackmera" else "Pictures/Hackmera"
         fun json()=JSONObject().put("uri",uri).put("name",name).put("video",video).put("patch",patch.json())

@@ -186,7 +186,8 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
 @OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun GalleryLibrary(
     hub:Hub,card:Card?,phone:List<Item>,pick:()->Unit,studio:()->Unit,
-    initialSource:Int?=null,initialKey:String?=null
+    initialSource:Int?=null,initialKey:String?=null,
+    beforePairCheck:suspend ()->Unit={}
 ) {
     var favorites by rememberSaveable { mutableStateOf(false) }
     var newOnly by rememberSaveable { mutableStateOf(false) }
@@ -222,9 +223,15 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
     var selecting by selection.active
     var marked by selection.keys
     val starred=hub.starred
+    val display=androidx.lifecycle.viewmodel.compose.viewModel<GalleryDisplay>()
+    val pending=remember(scan) { display.pending(card,phone,camera) }
     val merged by key(scan) {
         produceState<GalleryMerge?>(null,card!=null && starred.isNotEmpty()) {
-            value=hub.galleryMerge(card,camera,phone)
+            beforePairCheck()
+            val result=hub.galleryMerge(card,camera,phone)
+            ensureActive()
+            display.verified(card,phone,camera,result.pairedKeys,pending)
+            value=result
         }
     }
     val checked=merged?.pairs
@@ -268,15 +275,25 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
                 }
                 result
             }
+            ensureActive()
+            display.labeled(checkNotNull(value))
         }
     }
-    val timeline=remember(scan,all,tags,ascending) {
+    val labels=tags ?: pending.labels
+    val timeline=remember(scan,all,labels,ascending) {
         val direction=if(ascending) naturalOrder<LocalDateTime>() else reverseOrder()
-        all.map { TimelineEntry(it,tags?.get(it.key)?.date ?: it.fileDate()) }
+        all.map { TimelineEntry(it,labels[it.key]?.date ?: it.fileDate()) }
             .sortedWith(compareBy<TimelineEntry,LocalDateTime?>(nullsLast(direction)) { it.date }
                 .thenBy { it.item.file.name }.thenBy { it.item.key })
     }
-    val byType=remember(timeline,kind,pairs) { timeline.filter { index.inCategory(it.item,kind) } }
+    // Keep visual grouping stable while the current scan is pending. A
+    // pending hint affects only the All grid, never a RAW filter or action.
+    val byType=remember(timeline,kind,pairs,checked!=null,pending) {
+        timeline.filter { row ->
+            index.inCategory(row.item,kind) &&
+                (kind!=null || checked!=null || row.item.key !in pending.deferredRaw)
+        }
+    }
     val days=remember(byType) { byType.groupingBy { it.date?.toLocalDate() }.eachCount() }
     val window=remember(dateFilter) { DateWindow.read(dateFilter) }
     LaunchedEffect(days,tags!=null,dateFilter) {
@@ -287,11 +304,11 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
         if(look.isNotBlank() && data.none {it.look==look}) look=""
         if(model.isNotBlank() && data.none {it.model==model}) model=""
     }
-    val candidates=remember(byType,query,dateFilter,look,model,favorites,index,kind,tags) {
+    val candidates=remember(byType,query,dateFilter,look,model,favorites,index,kind,labels) {
         val term=query.trim()
         byType.filter {
             val item=it.item
-            val info=tags?.get(item.key)
+            val info=labels[item.key]
             window.includes(it.date?.toLocalDate()) && index.matchesName(item,term,kind==null) &&
                 (look.isEmpty() || info?.look==look) && (model.isEmpty() || info?.model==model) &&
                 (!favorites || index.favorite(item))
@@ -515,7 +532,8 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
                 items(items,key={it.key},contentType={"media"}) { shot ->
                     val img=image(shot,true,if(shot.card==null) phoneCache else cameraCache)
                     val chosen=shot.key in marked
-                    val grouped=kind==null && shot.key in pairs
+                    val grouped=kind==null && (shot.key in pairs ||
+                        checked==null && shot.key in pending.pairedPhotos)
                     val favorite=index.favorite(shot)
                     val saved=merged?.present(shot)
                     val imported=saved==true
@@ -561,7 +579,7 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
                             } else if(shot.developed) {
                                 Box(Modifier.align(Alignment.BottomStart).padding(5.dp)
                                     .background(Ink.copy(.84f),CircleShape).padding(4.dp)) { Glyph(Mark.Film,tint=Paper,size=15) }
-                            } else if(shot.type==MediaType.RAW || pairs[shot.key]!=null) {
+                            } else if(grouped || shot.type==MediaType.RAW || pairs[shot.key]!=null) {
                                 Text(if(grouped)"JPEG + RAW" else shot.type.label,Modifier.clearAndSetSemantics { }.align(Alignment.BottomStart).padding(5.dp)
                                     .background(Ink.copy(.84f),RoundedCornerShape(4.dp)).padding(5.dp,2.dp),
                                     color=Paper,fontWeight=FontWeight.Bold,fontSize=10.sp,lineHeight=13.sp,maxLines=1)

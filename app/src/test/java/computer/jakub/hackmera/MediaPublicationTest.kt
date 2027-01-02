@@ -32,6 +32,15 @@ class MediaPublicationTest {
         }
     }
 
+    @Test fun reconnectedCopiesAcceptOnlyExactOrAndroidNumberedNames() {
+        val photo=original("JPG")
+        for(name in listOf("PICT0001.JPG","pict0001.jpg","PICT0001 (1).jpg","PICT0001 (22).JPG"))
+            assertTrue(name,photo.matchesGalleryName(name))
+        for(name in listOf("PICT0002.JPG","PICT0001.avi","PICT0001 (0).jpg","PICT0001 (1).jpg.bak",
+            "PICT0001-edited.JPG","PICT0001 (3) (4).jpg","Pictures/PICT0001.JPG"))
+            assertFalse(name,photo.matchesGalleryName(name))
+    }
+
     @Test fun existingReadableUriMustStillHaveTheSameContents() {
         original("JPG").withGalleryCopy(folder.root,0) { copy ->
             assertFalse(copy.alreadyShared { bytes.inputStream() })

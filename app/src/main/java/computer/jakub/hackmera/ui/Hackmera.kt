@@ -198,7 +198,7 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
     hub.problem?.let {
         AlertDialog(onDismissRequest={ hub.problem=null },title={Title("Check before continuing")},
             text={Copy(it)},confirmButton={TextButton(onClick={hub.problem=null}) { Text("Close") }})
-    } ?: GallerySyncDialog(hub)
+    } ?: if(hub.phoneLibrary.showSetup) LibrarySetupDialog(hub) else GallerySyncDialog(hub)
 }
 
 @Composable fun Brand() {
@@ -404,7 +404,7 @@ internal const val RemoteToFiles="Stop recording and wait for saving to finish. 
             }
         }
         if(hub.device!=null && startupPanel(hub.device) && card==null) return@Page
-        if(device!=null && !hub.hardwareSeen && hub.remotes==0 && card==null && !required &&
+        if(device!=null && hub.remotes==0 && !required &&
             hub.pendingCheck==null && !hub.transferPending) LibraryPanel(device,intro=true)
         if(hub.remotes>0 && hub.pendingCheck==null) {
             var opening by rememberSaveable { mutableStateOf(false) }

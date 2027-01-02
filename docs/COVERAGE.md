@@ -1,5 +1,19 @@
 # Port and verification checklist
 
+## Alpha19 library recovery
+
+Android 16 emulator runs reproduced the duplicate import in alpha18 and exercised recovery with and without a Documents index. The unindexed test started with an installation that left only shared media on the phone. The indexed run upgraded an alpha17 library, reinstalled and checked the RAW, private photo, custom film, backup and public media on a cold start. Both used synthetic media and debug builds. No cloud account was involved.
+
+[Gallery pair tests](../app/src/androidTest/java/computer/jakub/hackmera/GalleryPairTest.kt) pause the next verification during a refresh and count thumbnails before allowing it to finish. A verified JPEG and its RAW should remain a single tile. Removing the JPEG must reveal the RAW immediately.
+
+Use a disposable phone library. Keep a record of the original bytes, Android gallery IDs and filenames, including Android's numbered suffixes.
+
+1. Import a JPEG and a video on an older release without opening Documents. Update in place. Check the existing gallery files, then uninstall and reinstall without a saved index.
+2. Connect the card first and choose **Import all**. Cancel setup and reopen the app. No new gallery rows should exist. Repeat with automatic import enabled on an upgrade.
+3. Grant Documents, Pictures and Movies in order. Verify that the two public files reappear. Import the original camera files twice, including one JPEG whose date header changed during publication. Confirm that the same gallery IDs and bytes remain.
+4. Delete the recovered phone photo and video. Verify the files and Android gallery rows disappear, the card is unchanged and **Recently deleted** can restore each file once.
+5. Repeat with an older saved library. Compare camera files, backups, film simulations and privacy marks after granting access again. Check that removing an album permission blocks import until restored.
+
 ## Alpha18 storage and privacy
 
 The [original file tests](../app/src/test/java/computer/jakub/hackmera/OriginalPatchTest.kt) check that a JPEG can be reconstructed byte for byte after a date or orientation change. They also cover unchanged videos, invalid file lengths and edits made during verification. The [video loader tests](../app/src/test/java/computer/jakub/hackmera/ClipLoaderTest.kt) check that a camera file changed after the privacy check cannot reach playback.

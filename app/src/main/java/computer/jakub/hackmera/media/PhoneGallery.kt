@@ -112,14 +112,37 @@ internal class GalleryCopy(private val source:File,private val size:Long,private
         open(receipt.readText())?.use(::matches)
     }.getOrNull()==true
 
-    fun matchesStored(resolver:ContentResolver,uri:Uri,bytes:Long):Boolean =
-        bytes==size && receipt.readText()==uri.toString() &&
-            checkNotNull(resolver.openInputStream(uri)).use(::matches)
+    fun matchesBytes(resolver:ContentResolver,uri:Uri,bytes:Long):Boolean =
+        bytes==size && checkNotNull(resolver.openInputStream(uri)).use(::matches)
 
     fun save(resolver:ContentResolver,uri:Uri) {
         checkNotNull(resolver.openOutputStream(uri)).use(::write)
         if(!checkNotNull(resolver.openInputStream(uri)).use(::matches)) throw GalleryException(GalleryIssue.VERIFY)
     }
+}
+
+// Older exports may contain the capture time and/or an orientation tag.
+// Recreate the exact export, even after travelling. An offset alone or
+// matching just the decoded pixels cannot authorise a change.
+internal fun GalleryCopy.matchesExport(context:Context,item:Item,uri:Uri,bytes:Long):Boolean {
+    val resolver=context.contentResolver
+    if(matchesBytes(resolver,uri,bytes)) return true
+    if(item.type!=MediaType.PHOTO) return false
+    val offset=runCatching {
+        resolver.openInputStream(uri)?.buffered()?.use { ExifInterface(it).savedOffset() }
+    }.getOrNull()
+    var match=false
+    item.forRoll(context.cacheDir,this,priorOffset=offset) { dated ->
+        match=dated!==this && dated.matchesBytes(resolver,uri,bytes)
+    }
+    return match
+}
+
+internal fun Item.matchesGalleryName(candidate:String):Boolean {
+    val name=file.name
+    if(candidate.equals(name,true)) return true
+    return Regex(Regex.escape(name.substringBeforeLast('.'))+" [(][1-9][0-9]*[)]"+
+        Regex.escape("."+name.substringAfterLast('.')),RegexOption.IGNORE_CASE).matches(candidate)
 }
 
 /** Only shared JPEGs get a rotation tag. Keep the camera originals and their
@@ -154,7 +177,7 @@ private fun Uri.galleryRow(video:Boolean):Boolean {
 internal fun File.galleryUri(video:Boolean):Uri {
     if(!isFile || length() !in 1..512) throw GalleryException(GalleryIssue.LINK)
     val uri=readText().toUri()
-    if(!uri.galleryRow(video)) throw GalleryException(GalleryIssue.LINK)
+    if(!uri.galleryRow(video) && !galleryDocument(uri.toString(),video)) throw GalleryException(GalleryIssue.LINK)
     return uri
 }
 
@@ -173,6 +196,7 @@ internal fun Item.galleryInTrash(context:Context):Boolean {
     for(receipt in galleryReceipts(directory)) {
         if(!receipt.exists()) continue
         val uri=receipt.galleryUri(type==MediaType.VIDEO)
+        if(uri.authority!=MediaStore.AUTHORITY) continue
         galleryQuery(context,uri,arrayOf(MediaColumns.IS_TRASHED,MediaColumns.OWNER_PACKAGE_NAME))?.use {
             if(it.moveToFirst() && it.getInt(0)!=0 && it.getString(1)==context.packageName) return true
         }
@@ -187,7 +211,8 @@ internal fun Item.galleryReceipts(directory:File)=
 // same bytes still owns the live copy. Never prefer an absent row to it.
 internal fun Item.hasGalleryRow(context:Context):Boolean =
     galleryReceipts(checkNotNull(local?.parentFile)).any { receipt ->
-        receipt.isFile && checkNotNull(galleryQuery(context,receipt.galleryUri(type==MediaType.VIDEO),
+        receipt.isFile && receipt.galleryUri(type==MediaType.VIDEO).authority==MediaStore.AUTHORITY &&
+            checkNotNull(galleryQuery(context,receipt.galleryUri(type==MediaType.VIDEO),
             arrayOf(MediaColumns._ID))).use { it.moveToFirst() }
     }
 
@@ -274,6 +299,11 @@ private data class OwnedRow(val where:String,val values:Array<String>) {
     val path get()=values[1]
     val pending get()=values[3]=="1"
 
+    fun remove(context:Context,uri:Uri) {
+        check(context.contentResolver.delete(uri,where,values)==1)
+        check(galleryQuery(context,uri,arrayOf(MediaColumns._ID))?.use { it.count==0 }==true)
+    }
+
     fun placeInFolder(context:Context,uri:Uri,folder:String) {
         if(path==folder && !pending) return
         val change=ContentValues().apply {
@@ -284,7 +314,9 @@ private data class OwnedRow(val where:String,val values:Array<String>) {
     }
 }
 
-private fun ownedRow(context:Context,item:Item,copy:GalleryCopy,uri:Uri):OwnedRow? {
+private fun ownedRow(context:Context,item:Item,copy:GalleryCopy?,uri:Uri,
+                     link:PhonePayload.PublicFile?=null):OwnedRow? {
+    if(galleryDocument(uri.toString(),item.type==MediaType.VIDEO)) return null
     check(uri.galleryRow(item.type==MediaType.VIDEO))
     val resolver=context.contentResolver
     val version=if(Build.VERSION.SDK_INT>=30) MediaColumns.GENERATION_MODIFIED else MediaColumns.DATE_MODIFIED
@@ -301,27 +333,26 @@ private fun ownedRow(context:Context,item:Item,copy:GalleryCopy,uri:Uri):OwnedRo
                 null else throw GalleryException(GalleryIssue.LINK)
         }
     }
-    val name=item.file.name
-    val numbered=Regex(Regex.escape(name.substringBeforeLast('.'))+" [(][1-9][0-9]*[)]"+
-        Regex.escape("."+name.substringAfterLast('.')),RegexOption.IGNORE_CASE)
     if(row[0]!=context.packageName || row[3] !in setOf("0","1")) throw GalleryException(GalleryIssue.LINK)
     if((row[1]!=item.galleryDirectory() && row[1]!=ALPHA10_CAMERA) ||
-        (!row[2].equals(name,true) && !numbered.matches(checkNotNull(row[2])))) throw GalleryException(GalleryIssue.MOVED)
+        !item.matchesGalleryName(checkNotNull(row[2]))) throw GalleryException(GalleryIssue.MOVED)
     // Until Android publishes a pending row, its indexed size and modification
     // time may both be null. Verify the actual file length and bytes instead.
     val size=row[4]?.toLong() ?: resolver.openFileDescriptor(uri,"r")?.use { it.statSize }
         ?: throw GalleryException(GalleryIssue.LINK)
-    fun matches(expected:GalleryCopy)=expected.matchesStored(resolver,uri,size)
-    if(!matches(copy)) {
-        if(item.type!=MediaType.PHOTO) throw GalleryException(GalleryIssue.CHANGED)
-        // Recreate the exact export, even for an older UTC-tagged copy or
-        // after travelling. An offset alone never authorises a modification.
-        val offset=runCatching {
-            resolver.openInputStream(uri)?.buffered()?.use { ExifInterface(it).savedOffset() }
-        }.getOrNull()
-        item.forRoll(context.cacheDir,copy,priorOffset=offset) { dated ->
-            if(dated===copy || !matches(dated)) throw GalleryException(GalleryIssue.CHANGED)
-        }
+    if(copy!=null) {
+        if(copy.receipt.readText()!=uri.toString()) throw GalleryException(GalleryIssue.LINK)
+        if(!copy.matchesExport(context,item,uri,size)) throw GalleryException(GalleryIssue.CHANGED)
+    } else {
+        // A compacted alias can hold the verified original link with no
+        // separate orientation receipt. Only the exact stored name, path,
+        // gallery hash AND reconstructed camera hash can stand in for it.
+        if(link==null || link.uri!=uri.toString() || link.name!=row[2] ||
+            row[1]!=item.galleryDirectory() || link.patch.sharedSize!=size)
+            throw GalleryException(GalleryIssue.LINK)
+        val input=checkNotNull(resolver.openInputStream(uri))
+        if(link.patch.open(input).use { transfer(it,null,item.file.size) }!=item.digest)
+            throw GalleryException(GalleryIssue.CHANGED)
     }
     val where=columns.indices.joinToString(" AND ") { i ->
         columns[i]+if(row[i]==null) " IS NULL" else "=?"
@@ -349,9 +380,18 @@ internal fun moveGalleryCopy(context:Context,item:Item,move:Boolean=true,allowed
 
 /** A deleted original's receipts are part of its undo record and must stay
  * byte-for-byte intact until the original is restored. */
-internal fun withdrawShared(context:Context,item:Item,keep:Uri?=null,retainReceipts:Boolean=false):Int {
+internal fun withdrawShared(context:Context,item:Item,keep:Uri?=null,retainReceipts:Boolean=false,
+                            link:PhonePayload.PublicFile?=null):Int {
     val local=item.local ?: return 0
     if(Build.VERSION.SDK_INT<29 || item.galleryMime==null) return 0
+    if(link!=null && !item.hasSharedReceipt() && keep==null) {
+        return try {
+            val uri=Uri.parse(link.uri)
+            val row=ownedRow(context,item,null,uri,link) ?: return 1
+            row.remove(context,uri)
+            0
+        } catch(_:Exception) { 1 }
+    }
     var uncertain=0
     for(turns in 0..(if(item.type==MediaType.PHOTO) 3 else 0)) {
         val receipt=File(local.parentFile,if(turns==0) "public" else "public-$turns")
@@ -360,13 +400,19 @@ internal fun withdrawShared(context:Context,item:Item,keep:Uri?=null,retainRecei
             check(receipt.length() in 1..512)
             val uri=receipt.readText().toUri()
             if(uri==keep) continue
-            item.withGalleryCopy(context.cacheDir,turns) { copy ->
+            if(link!=null && link.uri==uri.toString()) {
+                // This covers exact exports from older versions as well,
+                // even if today's EXIF writer would produce a different
+                // header. Both stored hashes must still match.
+                val row=ownedRow(context,item,null,uri,link) ?: throw GalleryException(GalleryIssue.LINK)
+                row.remove(context,uri)
+            } else item.withGalleryCopy(context.cacheDir,turns) { copy ->
                 val row=ownedRow(context,item,copy,uri)
                 // A missing row on a restored installation may belong to
                 // the previous app and be invisible under scoped storage.
                 // Keep its receipt and never claim it was safely hidden.
                 if(row==null && keep==null) throw GalleryException(GalleryIssue.LINK)
-                if(row!=null) check(context.contentResolver.delete(uri,row.where,row.values)==1)
+                row?.remove(context,uri)
             }
             if(!retainReceipts) check(receipt.delete())
         } catch(_:Exception) { uncertain++ }

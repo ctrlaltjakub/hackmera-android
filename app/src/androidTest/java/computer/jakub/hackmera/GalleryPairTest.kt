@@ -3,6 +3,7 @@ package computer.jakub.hackmera
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -15,6 +16,7 @@ import computer.jakub.hackmera.media.*
 import computer.jakub.hackmera.ui.GalleryLibrary
 import computer.jakub.hackmera.ui.Studio
 import computer.jakub.hackmera.ui.Theme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -23,6 +25,7 @@ import org.junit.runner.RunWith
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 /** Private synthetic photos. The DNG header comes from the same bundled
  * camera module as TransferTest. No storage permissions or camera required. */
@@ -75,12 +78,12 @@ import java.util.UUID
             source="camera",digest=data.sha256())
     }
 
-    private fun gallery() {
+    private fun gallery(beforePairCheck:suspend ()->Unit={}) {
         test.setContent {
             hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme {
                 if(studio.value) Studio(hub)
-                else GalleryLibrary(hub,null,items.value,{},{studio.value=true})
+                else GalleryLibrary(hub,null,items.value,{},{studio.value=true},beforePairCheck=beforePairCheck)
             }
         }
         test.waitForIdle()
@@ -89,6 +92,65 @@ import java.util.UUID
     private fun click(matcher:SemanticsMatcher) {
         test.waitUntil(10000) { test.onAllNodes(matcher).fetchSemanticsNodes().size==1 }
         test.onNode(matcher).performClick()
+    }
+
+    @Test fun refreshingUnrelatedFilesNeverSplitsAPairAndRemovingTheJpegReleasesItsRaw() {
+        val photo=jpeg(true)
+        val negative=raw()
+        val unrelated=jpeg(false).let { it.copy(file=it.file.copy(path="DCIM/PICT0002.JPG")) }
+        val paired=hasContentDescription(photo.file.name) and hasStateDescription("JPEG + RAW")
+        val checking=SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
+        class Gate {
+            val entered=CompletableDeferred<Unit>()
+            val release=CompletableDeferred<Unit>()
+        }
+        val pending=AtomicReference<Gate?>()
+        items.value=listOf(photo,negative)
+        gallery {
+            pending.get()?.let { gate ->
+                gate.entered.complete(Unit)
+                gate.release.await()
+            }
+        }
+        fun assertOneShot() {
+            test.onNode(paired).assertIsDisplayed()
+            test.onAllNodesWithContentDescription(photo.file.name).assertCountEquals(1)
+            test.onNodeWithContentDescription(negative.file.name).assertDoesNotExist()
+        }
+        fun refresh(list:List<Item>,duringCheck:()->Unit) {
+            val gate=Gate()
+            test.runOnIdle {
+                pending.set(gate)
+                items.value=list
+            }
+            try {
+                // Assert inside the verification gap. Checking only the
+                // settled grid misses the transient double thumbnail.
+                test.waitUntil(10_000) { gate.entered.isCompleted }
+                duringCheck()
+            } finally {
+                pending.set(null)
+                gate.release.complete(Unit)
+            }
+            test.waitUntil(10_000) { test.onAllNodes(checking).fetchSemanticsNodes().isEmpty() }
+        }
+        test.waitUntil(10_000) {
+            test.onAllNodes(paired).fetchSemanticsNodes().isNotEmpty() &&
+                test.onAllNodes(checking).fetchSemanticsNodes().isEmpty()
+        }
+        assertOneShot()
+        // A rescan recreates the objects, even for unchanged originals.
+        refresh(listOf(photo.copy(),negative.copy(),unrelated)) {
+            test.onNodeWithContentDescription(unrelated.file.name).assertIsDisplayed()
+            assertOneShot()
+        }
+        assertOneShot()
+        fun assertUnpaired() {
+            test.onNodeWithContentDescription(photo.file.name).assertDoesNotExist()
+            test.onNodeWithContentDescription(negative.file.name).assertIsDisplayed()
+        }
+        refresh(listOf(negative.copy(),unrelated.copy()),::assertUnpaired)
+        assertUnpaired()
     }
 
     @Test fun jpegRawAndStudioUseTheSameEditsWithoutWritingEitherOriginal() {

@@ -730,6 +730,50 @@ class MediaDeletionTest {
         assertFalse(phone.privacy.canPublish(saved,false))
     }
 
+    @Test fun failedLibraryCheckpointRetainsAllRawsOnCardAndAllowsVerifiedRetry() {
+        val drive=paired()
+        val second="RAW/PICT0002.DNG"
+        val another=dng.clone().apply { this[lastIndex]=1 }
+        drive.put(second,another)
+        val card=drive.card()
+        val originals=mapOf(raw to dng,second to another)
+        val progress=mutableListOf<Float>()
+        var saved=0
+        var erasing=0
+        fun attempt(fail:Boolean)=runBlocking {
+            val verified=mutableSetOf<String>()
+            AutoImports({emptyMap()}) { false }.moveRaw(card,card.items(),library,releases,
+                {true},{source,_-> verified+=source.file.key },beforeErase={ erasing++ },checkpoint={
+                    saved++
+                    assertEquals(originals.keys,verified)
+                    assertEquals(0,erasing)
+                    val copied=library.scan().associateBy { it.file.key }
+                    assertEquals(originals.keys,copied.keys)
+                    for((path,bytes) in originals) {
+                        assertArrayEquals(bytes,drive.root.resolve(path).readBytes())
+                        assertArrayEquals(bytes,copied.getValue(path).open().use { it.readBytes() })
+                    }
+                    if(fail) throw IOException("Documents access revoked")
+                },progress={progress+=it})
+        }
+        assertThrows(IOException::class.java) { attempt(true) }
+        assertEquals(1,saved)
+        assertEquals(0,erasing)
+        assertTrue(progress.isNotEmpty() && progress.all { it<1f })
+        for((path,bytes) in originals) assertArrayEquals(bytes,drive.root.resolve(path).readBytes())
+        val retained=library.scan().map { it.local }.toSet()
+        assertEquals(2,retained.size)
+        val result=attempt(false)
+        assertNull(result.failure)
+        assertEquals(2,saved)
+        assertEquals(2,erasing)
+        assertEquals(2,result.removed.size)
+        assertEquals(retained,library.scan().map { it.local }.toSet())
+        for(path in originals.keys) assertFalse(drive.root.resolve(path).exists())
+        assertArrayEquals(pixels,drive.root.resolve(jpg).readBytes())
+        assertArrayEquals(record(),drive.root.resolve(hmr).readBytes())
+    }
+
     @Test fun removableVolumeMismatchAtLastMomentKeepsTheOriginalAndTheBackup() {
         val drive=paired()
         val card=drive.card()

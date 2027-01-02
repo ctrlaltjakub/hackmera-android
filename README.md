@@ -18,7 +18,7 @@ Hackmera is an Android app for the Kodak Charmera. Browse photos and videos over
 ## Get started
 
 1. Download the APK (Android installation file) above. Open it **on your phone** and tap **Install**.
-2. Open Hackmera. To try it without a camera, go to **Films** and choose a film simulation or create your own.
+2. Open Hackmera. Before importing or backing up, [set up your phone library](#keep-your-library-after-reinstalling). To try it without a camera, go to **Films** and choose a film simulation or create your own.
 3. To browse your card, leave the microSD in the Charmera and connect it with a USB-C data cable. Your phone needs USB host support. When Android opens the card, tap **Use this folder → Allow**. Hackmera remembers each card. If Android cannot identify one drive, choose the card containing `DCIM` and `SPIDCIM`. Android may also ask for USB access.
 
 Choose **System**, **Light** or **Dark** in **Settings → Appearance**. Explore the camera screens with sample data under **Settings → Developer settings → Simulate a connection**.
@@ -57,7 +57,7 @@ In **Settings → When connected**, choose what happens when you plug in the cam
 | Option | What happens |
 | --- | --- |
 | **Auto-sync gallery** | New originals are copied into Hackmera on your phone. |
-| **Move RAWs to this phone** | On a verified Hackmera camera, the app checks each phone copy byte for byte, then permanently removes that RAW from the card. JPEGs stay on the card. This applies to earlier imports too, even with gallery sync off. |
+| **Move RAWs to this phone** | On a verified Hackmera camera, the app saves the library and checks each phone copy byte for byte before permanently removing that RAW from the card. JPEGs stay on the card. This applies to earlier imports too, even with gallery sync off. |
 | **Auto-sync date and time** | The app sets a supported camera’s clock from your phone over a verified USB connection. |
 
 **Moving RAWs can leave your phone with the only copy.** Keep a separate backup. To put a RAW back, turn off automatic moves and choose **Copy to camera** in Gallery. Wait for transfers to finish before unplugging.
@@ -77,7 +77,7 @@ Check the files listed under **Phone only**, **Camera only** or **Both**. If you
 
 Hackmera checks the full original and its capture record before offering the other location. A filename alone cannot identify a copy. The current camera software gives a JPEG and RAW different contents and no shared shot ID. Hackmera uses the source, file number, recorded settings, file times and any previous RAW move record to group them. Conflicting or ambiguous files stay separate.
 
-- **In Hackmera**, you can restore phone files from **Gallery → Recently deleted** for 30 days. Deleting from the camera card is permanent.
+- **In Hackmera**, deleting the phone copy also removes the linked local file from your phone gallery. Google Photos may keep a cloud backup. You can restore phone files from **Gallery → Recently deleted** for 30 days. Deleting from the camera card is permanent.
 - **In your phone gallery**, restore a deleted file from that gallery’s Trash while it’s still there. **Permanently deleting the shared file removes the only working copy on this phone.** Hackmera can’t recover it from Recently deleted. A paired RAW, the camera original and separate backups stay intact.
 
 ### Sensitive photos and videos
@@ -104,11 +104,14 @@ Use **Photos and videos only** for media and capture records, or **Full card bac
 
 ### Keep your library after reinstalling
 
-1. Open **Settings → Saved library → Set up or restore**. Choose **Documents** on your phone or its **Hackmera** folder and allow access. If you already granted access, the upgrade runs automatically.
-2. Wait for **Up to date** before uninstalling. Hackmera uses `Documents/Hackmera` for RAW files, private media and saved backups. It also saves the information needed to restore film simulations, favourites, rotations, privacy marks and links to the files in your phone gallery. Until you allow access, private files stay in app storage and uninstalling removes them.
-3. After reinstalling, choose **Set up or restore** and grant access to the same `Documents/Hackmera` folder. If Hackmera asks for `Pictures/Hackmera` or `Movies/Hackmera`, open the requested folder and tap **Use this folder → Allow**. Approve camera cards again when you reconnect them.
+Open **Set up your phone library** in Camera or Settings before your first import. Android asks for permission separately for the camera and for the folders on your phone. Reinstalling the app resets those permissions.
 
-Hackmera verifies each original before removing a duplicate it created. If a transfer stops, a file has changed or access is missing, older copies may remain. Unrelated files are left alone.
+1. Tap **Open Documents**. Select **Documents** or its **Hackmera** folder on your phone. Tap **Use this folder → Allow**. Hackmera saves RAW files, private media, backups, film simulations and the information that links your gallery files here.
+2. On Android 10 or later, repeat for **Pictures** and **Movies**. You can select the **Hackmera** subfolder in each. Hackmera checks only its own albums for earlier photos and videos before allowing imports.
+3. Wait for the check to finish. If you have an older library, Hackmera reopens it. Before uninstalling, check that **Settings → Saved library** says **Up to date**.
+4. After reinstalling, open the same folders. Hackmera can reconnect camera-named JPEGs and movies from earlier releases even if you never set up Documents. Resync the card to recover matching camera originals. An earlier uninstall may have erased files and settings that existed only inside the app.
+
+A matching filename alone cannot identify a previous export. Hackmera verifies the contents before reusing a file. It leaves unrelated files, edits made outside the app and pre-existing extra copies alone.
 
 **Keep an independent backup elsewhere.** The library tracks deletions and its files are unencrypted. Anyone with folder access can read them. Uninstalling clears private app data and **Recently deleted**.
 

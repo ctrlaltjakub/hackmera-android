@@ -4,6 +4,8 @@ import computer.jakub.hackmera.camera.Entry
 import computer.jakub.hackmera.camera.MediaType
 import computer.jakub.hackmera.media.Item
 import computer.jakub.hackmera.ui.GalleryIndex
+import computer.jakub.hackmera.ui.GalleryDisplay
+import computer.jakub.hackmera.ui.GalleryTags
 import computer.jakub.hackmera.ui.GalleryMerge
 import computer.jakub.hackmera.ui.ImportCheck
 import org.junit.Assert.*
@@ -16,6 +18,34 @@ class GalleryIndexTest {
     private val pairs=mapOf(jpeg.key to raw,raw.key to jpeg)
     private val first="1".repeat(64)
     private val second="2".repeat(64)
+
+    @Test fun refreshingAnAlbumDoesNotTemporarilyTurnEveryNegativeIntoASecondTile() {
+        val view=GalleryDisplay()
+        val photo=jpeg.copy(digest=first)
+        val negative=raw.copy(digest=second)
+        val local=listOf(photo,negative)
+        val start=view.pending(null,local,emptyList())
+        assertEquals(setOf(negative.key),start.deferredRaw)
+        assertTrue(start.pairedPhotos.isEmpty())
+        view.verified(null,local,emptyList(),setOf(photo.key,negative.key),start)
+        val labels=mapOf(photo.key to GalleryTags(look="ONE"))
+        view.labeled(labels)
+        val refresh=view.pending(null,local.reversed()+other,emptyList())
+        assertEquals(setOf(photo.key),refresh.pairedPhotos)
+        assertEquals(setOf(negative.key),refresh.deferredRaw)
+        assertEquals(labels,refresh.labels)
+        val removed=view.pending(null,listOf(negative),emptyList())
+        assertTrue(removed.deferredRaw.isEmpty())
+        assertTrue(removed.pairedPhotos.isEmpty())
+        // A changed capture record has the same Item.key. Reusing the
+        // former badge here would imply an unverified relationship.
+        val replaced=listOf(photo.copy(recordDigest=second),negative)
+        val pending=view.pending(null,replaced,emptyList())
+        assertTrue(pending.pairedPhotos.isEmpty())
+        assertTrue(pending.labels.isEmpty())
+        view.verified(null,replaced,emptyList(),emptySet(),pending)
+        assertTrue(view.pending(null,replaced,emptyList()).deferredRaw.isEmpty())
+    }
 
     @Test fun mergedTimelineUsesOnlyVerifiedBytesEvenWhenNamesOrNumbersChange() {
         val moved=jpeg.copy(file=jpeg.file.copy(path="DCIM/PICT0002.JPG"),digest=first)

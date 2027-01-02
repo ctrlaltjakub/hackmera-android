@@ -57,6 +57,14 @@ internal class Rotations(private val prefs:SharedPreferences) {
     private fun read(at:String)=turns[at] ?: prefs.getInt("rotation:$at",0)
     @Synchronized fun get(key:String)=read(target(key))
 
+    @Synchronized fun recover(key:String,value:Int) {
+        require(value in 0..3)
+        val at=target(key)
+        if(read(at)==value) return
+        check(prefs.edit().putInt("rotation:$at",value).commit())
+        turns[at]=value
+    }
+
     @Synchronized fun rotate(key:String,partner:String?=null):Set<String> {
         val at=target(key)
         val n=(read(at)+1)%4

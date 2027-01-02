@@ -28,7 +28,8 @@ internal class AutoImports(
      * Never publish these copies or infer a match from the file number. */
     suspend fun moveRaw(
         camera:Card,items:List<Item>,library:Collection,releases:ReleaseIndex,
-        active:()->Boolean,verified:(Item,Item)->Unit,beforeErase:()->Unit={},progress:(Float)->Unit={}
+        active:()->Boolean,verified:(Item,Item)->Unit,beforeErase:()->Unit={},
+        checkpoint:suspend ()->Unit={},progress:(Float)->Unit={}
     ):DeletionResult {
         val job=currentCoroutineContext()
         fun checkActive() {
@@ -80,6 +81,10 @@ internal class AutoImports(
             // copies, then verifies each removal against the camera index.
             progress(.6f*(i+1)/plan.items.size)
         }
+        checkActive()
+        // The card may hold the only uninstall-safe copy until the library
+        // index and the RAWs it refers to have both been verified.
+        if(copies.isNotEmpty()) checkpoint()
         checkActive()
         val result=plan.executeMove(copies,::checkActive,beforeErase) { count ->
             if(count<copies.size) progress(.6f+.4f*count/copies.size)

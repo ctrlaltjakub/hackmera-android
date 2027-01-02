@@ -20,15 +20,26 @@ class MainActivity : ComponentActivity() {
     private val installApk=registerForActivityResult(StartActivityForResult()) {
         hub.appUpdates.installerResult(it.resultCode)
     }
+    private var requestedStep:LibraryStep?=null
     private val libraryPicker=registerForActivityResult(StartActivityForResult()) {
-        hub.phoneLibrary.choose(if(it.resultCode==RESULT_OK) it.data?.data else null)
+        val request=requestedStep ?: hub.phoneLibrary.step
+        requestedStep=null
+        hub.phoneLibrary.choose(request,if(it.resultCode==RESULT_OK) it.data?.data else null)
     }
     internal fun chooseLibrary() {
-        if(!hub.phoneLibrary.available) return
+        val library=hub.phoneLibrary
+        if(!library.available) return
+        val request=library.step
+        if(request.directory==null) {
+            library.choose(request,null)
+            return
+        }
+        requestedStep=request
         hub.phoneFolderPending=true
-        runCatching { libraryPicker.launch(hub.phoneLibrary.picker()) }.onFailure {
+        runCatching { libraryPicker.launch(library.picker(request)) }.onFailure {
+            requestedStep=null
             hub.phoneFolderPending=false
-            hub.problem="Couldn’t open Documents. Make sure the Files app is enabled."
+            hub.problem="Couldn’t open the folder. Make sure the Files app is enabled."
         }
     }
     private val devices = object : BroadcastReceiver() {
@@ -40,7 +51,11 @@ class MainActivity : ComponentActivity() {
     private var stopWatching:(()->Unit)?=null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if(savedInstanceState?.getBoolean("phoneFolderPending")==true) hub.phoneFolderPending=true
+        requestedStep=LibraryStep.entries.firstOrNull {
+            it.directory!=null && it.name==savedInstanceState?.getString("requestedLibraryStep")
+        }
+        if(requestedStep!=null) hub.phoneFolderPending=true
+        if(savedInstanceState?.getBoolean("showLibrarySetup")==true) hub.phoneLibrary.showSetup=true
         hub.phoneLibrary.start()
         savedInstanceState?.let { hub.restorePicker(it.getString("presentedCard"),it.getString("pickerCard")) }
         if(android.os.Build.VERSION.SDK_INT>=30) stopWatching=observeVolumes(this,hub::refreshUsb)
@@ -75,7 +90,8 @@ class MainActivity : ComponentActivity() {
         hub.refreshUsb()
     }
     override fun onSaveInstanceState(outState:Bundle) {
-        outState.putBoolean("phoneFolderPending",hub.phoneFolderPending)
+        outState.putString("requestedLibraryStep",requestedStep?.name)
+        outState.putBoolean("showLibrarySetup",hub.phoneLibrary.showSetup)
         outState.putString("presentedCard",hub.presentedCard)
         outState.putString("pickerCard",hub.pickerCard)
         super.onSaveInstanceState(outState)
@@ -86,6 +102,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
+        hub.phoneLibrary.resume()
         hub.resumed=true
         hub.appUpdates.resume { intent, permission ->
             if(permission) grantInstalls.launch(intent) else installApk.launch(intent)

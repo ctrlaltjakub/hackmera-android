@@ -31,16 +31,47 @@ internal class LibraryStore(private val context:Context) {
         fun tree(context:Context):Uri?=context.getSharedPreferences("library-store",Context.MODE_PRIVATE)
             .getString("tree",null)?.let(Uri::parse)?.takeIf(::accepts)
         internal fun accepts(tree:Uri):Boolean=runCatching {
-            tree.scheme=="content" && tree.authority==authority && DocumentsContract.isTreeUri(tree) &&
-                DocumentsContract.getTreeDocumentId(tree) in setOf(documents,library)
+            tree==DocumentsContract.buildTreeDocumentUri(authority,documents) ||
+                tree==DocumentsContract.buildTreeDocumentUri(authority,library)
         }.getOrDefault(false)
     }
 
     private val saved=context.getSharedPreferences("library-store",Context.MODE_PRIVATE)
     private val settings=LibraryPreferences(context)
     private val resolver=context.contentResolver
-    val folder:Uri? get()=saved.getString("tree",null)?.let(Uri::parse)?.takeIf(::accepts)
+    private val folder get()=tree(context)
     fun watch(onChange:()->Unit):()->Unit=settings.watch(onChange)
+
+    // Keep an incomplete choice separate from the committed tree. In
+    // particular, a cancelled Pictures or Movies picker must not enable
+    // autosaving over a library we haven't read yet.
+    private fun granted(tree:Uri)=resolver.persistedUriPermissions.any {
+        it.uri==tree && it.isReadPermission && it.isWritePermission
+    }
+
+    fun authorized():Uri? {
+        val opening=saved.getString("opening",null)?.let(Uri::parse)?.takeIf(::accepts)
+        return (opening ?: folder)?.takeIf(::granted)
+    }
+
+    fun accept(tree:Uri) {
+        require(accepts(tree)) { "Choose Documents or Documents/Hackmera on this phone." }
+        resolver.takePersistableUriPermission(tree,flags)
+        check(granted(tree)) { "Allow access to Documents/Hackmera to continue." }
+        check(saved.edit().putString("opening",tree.toString()).remove("setup-complete").commit())
+    }
+
+    // Older versions saved 'tree' and 'revision' without checking the
+    // gallery folders. Finish that migration once, even on an in-place update.
+    val completed get()=saved.getBoolean("setup-complete",false) &&
+        !saved.contains("opening") && saved.contains("revision") && folder!=null
+
+    fun complete() {
+        check(folder!=null && authorized()==folder && saved.contains("revision"))
+        check(saved.edit().remove("opening").putBoolean("setup-complete",true).commit())
+    }
+
+    fun invalidate() { saved.edit().remove("setup-complete").apply() }
 
     fun picker()=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
         // DocumentsUI falls back to the last location for nonexistent paths.
@@ -54,28 +85,18 @@ internal class LibraryStore(private val context:Context) {
         addFlags(Companion.flags or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
     }
 
-    suspend fun connect(tree:Uri,progress:(String)->Unit={}):LibraryResult=withContext(Dispatchers.IO) {
+    suspend fun connect(progress:(String)->Unit={}):LibraryResult=withContext(Dispatchers.IO) {
         serial.withLock {
-            require(accepts(tree)) { "Choose Documents or Documents/Hackmera on this phone." }
+            val tree=checkNotNull(authorized()) { "Choose Documents to reconnect your library." }
             val old=folder
-            resolver.takePersistableUriPermission(tree,flags)
-            try {
-                mirror(tree,true,progress).also {
-                    saved.edit().remove("opening").apply()
-                    if(old!=null && old!=tree) release(old)
-                }
-            } catch(e:GalleryPermission) {
-                saved.edit().putString("opening",tree.toString()).apply()
-                throw e
-            } finally {
-                if(tree!=folder && saved.getString("opening",null)!=tree.toString()) release(tree)
-            }
+            mirror(tree,true,progress).also { if(old!=null && old!=tree) release(old) }
         }
     }
 
     suspend fun sync(progress:(String)->Unit={}):LibraryResult=withContext(Dispatchers.IO) {
         serial.withLock {
-            mirror(checkNotNull(folder) { "Choose Documents to reconnect your library." },false,progress)
+            val tree=checkNotNull(folder?.takeIf(::granted)) { "Choose Documents to reconnect your library." }
+            mirror(tree,false,progress)
         }
     }
 
@@ -135,7 +156,10 @@ internal class LibraryStore(private val context:Context) {
             val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent)
             val columns=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_SIZE,Document.COLUMN_MIME_TYPE)
             checkNotNull(resolver.query(children,columns,null,null,null)).use { rows ->
-                check(!rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING,false))
+                check(!rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING,false) &&
+                    rows.extras.getString(DocumentsContract.EXTRA_ERROR)==null) {
+                    "Wait for Documents/Hackmera to finish loading, then try again."
+                }
                 while(rows.moveToNext()) {
                     val name=rows.getString(1)
                     if(rows.getString(3)==Document.MIME_TYPE_DIR) {
@@ -168,7 +192,10 @@ internal class LibraryStore(private val context:Context) {
             val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,documents)
             val columns=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_MIME_TYPE)
             checkNotNull(resolver.query(children,columns,null,null,null)).use { rows ->
-                check(!rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING,false))
+                check(!rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING,false) &&
+                    rows.extras.getString(DocumentsContract.EXTRA_ERROR)==null) {
+                    "Wait for Documents to finish loading, then try again."
+                }
                 while(rows.moveToNext()) {
                     if(rows.getString(0)!=library) continue
                     check(rows.getString(1)==Document.MIME_TYPE_DIR) {

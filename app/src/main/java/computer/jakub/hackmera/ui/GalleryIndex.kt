@@ -33,6 +33,8 @@ internal class GalleryMerge(
     phone:List<Item>,camera:List<Item>,verified:Map<String,Item>,
     links:Map<String,Item>,cameraChecks:Map<String,ImportCheck>
 ) {
+    // Include both sources before collapsing an imported file into its alias.
+    val pairedKeys=verified.keys.toSet()
     val items:List<Item>
     val pairs:Map<String,Item>
     val checks:Map<String,ImportCheck>
