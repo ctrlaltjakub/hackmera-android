@@ -112,7 +112,8 @@ private fun Item.info(): Info {
     val canDelete=checked && (writable || item.local!=null) && both.all {it.canDeleteOriginal}
     val film=preview?.capture ?: details.capture
     val movie=item.type==MediaType.VIDEO
-    val privacy=hub.isNsfw(item,preview?.rotationKey)
+    val privacyKey=if(movie) hub.videoPrivacyKey(item,checks?.get(item.key)) else preview?.rotationKey
+    val privacy=hub.isNsfw(item,privacyKey)
     var revealed by remember(item.key,privacy) { mutableStateOf(false) }
     val canViewOriginal=privacy==false || (privacy==true && revealed)
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { revealed=false }
@@ -122,7 +123,7 @@ private fun Item.info(): Info {
     // A verified pair has one favorite in either view. Keep the same
     // original when removing a star that predates the pairing.
     fun hashOf(original:Item)=original.digest.ifEmpty {
-        val liveKey=if(original===item)preview?.rotationKey else partner
+        val liveKey=if(original===item)privacyKey else partner
         liveKey?.removePrefix("original:") ?: checks?.get(original.key)?.hash.orEmpty()
     }
     val marked=both.firstOrNull { hashOf(it) in favorites }
@@ -153,7 +154,7 @@ private fun Item.info(): Info {
                 style=LocalTextStyle.current.copy(fontWeight=FontWeight.Bold,color=colours.onSurface),
                 autoSize=TextAutoSize.StepBased(10.sp,16.sp,.5.sp))
             if(!narrow) favorite()
-            if(!movie) GalleryPrivacyButton(hub,both,enabled && checked,preview?.rotationKey)
+            GalleryPrivacyButton(hub,both,enabled && checked,privacy)
             if(canDelete) GlyphButton(Mark.Trash,"Delete",enabled) {remove(listOf(item))}
             expand()
         }
@@ -209,7 +210,7 @@ private fun Item.info(): Info {
                     Text("Share")
                 }
             }
-            if(privacy==true && revealed) Copy("Unmark NSFW to share this photo.")
+            if(privacy==true && revealed) Copy(if(movie)"Unmark NSFW to share this video." else "Unmark NSFW to share this photo.")
             if(checked && item.type==MediaType.RAW && canViewOriginal) {
                 LineAction(Mark.Film,"Open in film simulations") {
                     if(enabled) hub.preview(item,both) { studio() }
@@ -243,21 +244,25 @@ private fun Item.info(): Info {
             val full=images[i]
             // A movie poster is the only low-resolution image in the viewer.
             val fallback=if(!active && entry.type==MediaType.VIDEO) image(entry,true,thumbs) else null
-            // Neither a partial swipe nor a cached thumbnail may reveal another photo.
-            val hidden=hub.isNsfw(entry,full?.rotationKey ?: fallback?.rotationKey)
+            // Neither a partial swipe nor a cached poster may reveal another file.
+            val hidden=if(active) privacy else hub.isNsfw(entry,full?.rotationKey ?: checks?.get(entry.key)?.hash)
             Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
                 when {
                     full!=null && full.bitmap==null -> Text(if(canViewOriginal && active)
                         "Preview unavailable. You can still save the original." else "Preview unavailable.",
                         Modifier.padding(24.dp))
-                    hidden==null && full!=null -> Text("Couldn’t check photo privacy.",Modifier.padding(24.dp))
+                    hidden==null && (full!=null || active && movie && privacyKey!=null) ->
+                        Text("Couldn’t check file privacy.",Modifier.padding(24.dp))
                     hidden==null -> CircularProgressIndicator(color=colours.secondary)
                     hidden && !(active && settled && revealed && privacy==true) -> {
-                        if(active && settled && full?.bitmap!=null && privacy==true) {
+                        if(active && settled && (movie || full?.bitmap!=null) && privacy==true) {
                             QuietButton(onClick={revealed=true}) { Text("Tap to reveal · NSFW") }
                         } else Text("NSFW")
                     }
-                    active && entry.type==MediaType.VIDEO -> Clip(entry,Modifier.fillMaxSize().background(Ink))
+                    active && movie -> {
+                        val clip=if(entry.card!=null && !privacyKey.isNullOrEmpty()) entry.copy(digest=privacyKey) else entry
+                        Clip(clip,Modifier.fillMaxSize().background(Ink))
+                    }
                     active && full?.bitmap!=null -> GalleryPhoto(full.bitmap,turns,fitted,zoom) { expanded=!expanded }
                     full?.bitmap!=null || fallback?.bitmap!=null -> {
                         val prepared=full ?: requireNotNull(fallback)

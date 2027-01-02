@@ -58,7 +58,7 @@ internal suspend fun loadClip(item:Item,cache:()->File,ready:(File,Avi?)->Unit):
     var temp:File?=null
     try {
         val (path,index)=withContext(Dispatchers.IO) {
-            val file=item.local ?: run {
+            val file=item.local?.takeIf { item.payload()==null } ?: run {
                 val dir=cache()
                 require(item.file.size>=0 && dir.usableSpace-10_000_000L>item.file.size)
                 val dest=File.createTempFile("clip-","."+item.file.ext.lowercase(),dir)
@@ -67,7 +67,8 @@ internal suspend fun loadClip(item:Item,cache:()->File,ready:(File,Avi?)->Unit):
                 dest.outputStream().use { out ->
                     item.open().use { input ->
                         ensureActive()
-                        transfer(input,out,item.file.size) { ensureActive() }
+                        val digest=transfer(input,out,item.file.size) { ensureActive() }
+                        check(item.digest.isEmpty() || digest==item.digest) { "Video changed after the privacy check." }
                     }
                 }
                 dest

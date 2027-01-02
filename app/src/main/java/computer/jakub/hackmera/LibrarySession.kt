@@ -12,9 +12,15 @@ import kotlinx.coroutines.flow.first
  * coalesced into a second pass instead of cancelling the current write. */
 internal class LibrarySession(app:Application,private val hub:Hub,private val scope:CoroutineScope) {
     private val store=LibraryStore(app)
+    private val grants=GalleryGrants(app)
+    private var opening:Uri?=null
+    var needed by mutableStateOf<String?>(null)
+        private set
+    init { computer.jakub.hackmera.media.PhonePayload.enable(app) }
     private val prefs=app.getSharedPreferences("library-setup",Context.MODE_PRIVATE)
     private val changes=Channel<Unit>(Channel.CONFLATED)
-    private var started=false
+    var started=false
+        private set
     var restoring by mutableStateOf(false)
         private set
     var linked by mutableStateOf(store.folder!=null)
@@ -34,7 +40,7 @@ internal class LibrarySession(app:Application,private val hub:Hub,private val sc
     private val ready get()=hub.galleryReady && !working && !restoring && hub.busy==null && !hub.cameraPickerPending &&
         !hub.live.transferring && !hub.live.syncing && hub.studioExport==null
     val available get()=ready && !hub.phoneFolderPending
-    fun picker()=store.picker()
+    fun picker()=needed?.let(grants::picker) ?: store.picker()
     fun dismiss() {
         dismissed=true
         prefs.edit().putBoolean("dismissed",true).apply()
@@ -65,9 +71,11 @@ internal class LibrarySession(app:Application,private val hub:Hub,private val sc
                     working=true
                     status="Saving library…"
                     try {
-                        store.sync { status=it }
-                        problem=null
-                        status="Up to date"
+                        val saved=store.sync { status=it }
+                        hub.refreshLibraryBackups()
+                        problem=if(saved.unavailable==0) null else
+                            "Couldn’t reopen ${saved.unavailable} gallery file(s). Restore them to their original Hackmera folder and reconnect. Your other files are saved."
+                        status=if(problem==null) "Up to date" else ""
                     } catch(cancelled:CancellationException) {
                         throw cancelled
                     } catch(e:Exception) {
@@ -86,15 +94,6 @@ internal class LibrarySession(app:Application,private val hub:Hub,private val sc
         changes.trySend(Unit)
     }
 
-    fun stopSaving() {
-        if(!available || waiting) return
-        runCatching { store.disconnect() }.onSuccess {
-            linked=false
-            problem=null
-            dismiss()
-        }.onFailure { problem="Wait for the library to finish saving, then try again." }
-    }
-
     private fun failed(e:Exception) {
         linked=store.folder!=null
         status=""
@@ -110,8 +109,17 @@ internal class LibrarySession(app:Application,private val hub:Hub,private val sc
         // this choice can wait until the library handoff is complete.
         val canOpen=ready
         hub.phoneFolderPending=false
-        if(tree==null) return
-        if(!LibraryStore.accepts(tree)) {
+        if(tree==null) {
+            needed=null
+            opening=null
+            return
+        }
+        val original=if(needed!=null && opening!=null) {
+            try { grants.accept(checkNotNull(needed),tree) }
+            catch(e:Exception) { failed(e);return }
+            checkNotNull(opening)
+        } else tree
+        if(!LibraryStore.accepts(original)) {
             problem="Choose Documents or Documents/Hackmera on this phone."
             return
         }
@@ -120,16 +128,25 @@ internal class LibrarySession(app:Application,private val hub:Hub,private val sc
             return
         }
         problem=null
+        opening=original
+        needed=null
         restoring=true
         status="Checking for a saved library…"
         var result:LibraryResult?=null
         hub.runTask("Opening phone library",{
-            store.connect(tree) { status=it }
+            try { store.connect(original) { status=it } }
+            catch(e:GalleryPermission) { needed=e.directory;null }
         }) { result=it }
         scope.launch {
             snapshotFlow { hub.busy }.first { it==null }
             linked=store.folder!=null
             val completed=result
+            if(needed!=null) {
+                restoring=false
+                problem="Android needs access to ${needed} to reopen your existing files. Choose Use this folder, then Allow."
+                return@launch
+            }
+            opening=null
             if(completed?.restored==true) {
                 // Reload all consumers (including privacy and recipe caches)
                 // together. No new snapshot may use the pre-restore state.

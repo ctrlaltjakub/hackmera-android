@@ -92,6 +92,17 @@ class ClipLoaderTest {
         }
     }
 
+    @Test(timeout=5_000) fun cameraMovieChangedAfterPrivacyCheckNeverReachesPlayback()=runBlocking {
+        val cache=folder.newFolder()
+        val changed=bytes.clone().apply { this[0]=1 }
+        val item=camera { changed.inputStream() }.copy(digest=bytes.sha256())
+        val failure=runCatching {
+            loadClip(item,{ cache }) { _,_ -> fail("Changed clip was displayed") }
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertTrue(cache.listFiles()!!.isEmpty())
+    }
+
     @Test(timeout=5_000) fun incompleteCopyAndInvalidAviNeverLeaveCacheFiles()=runBlocking {
         val cache=folder.newFolder()
         for(file in listOf(video.copy(size=video.size+1),video.copy(path="DCIM/MOVI0002.AVI"))) {

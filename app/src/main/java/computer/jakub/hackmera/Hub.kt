@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import org.json.JSONArray
 import java.io.File
 
-private val rollLock=Any()
+internal val rollLock=Any()
 
 class Hub @JvmOverloads constructor(private val app: Application,enableGallery:Boolean=true): AndroidViewModel(app) {
     internal val trace=ConnectionTrace(app)
@@ -164,11 +164,11 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         if(galleryPublic) runTask("Updating phone gallery",{
             val marked=photos.scan(migrate=false).filter { it.rollEligible && isNsfw(it)==true }
             if(enabled) syncRoll(marked)
-            else synchronized(rollLock) { marked.sumOf { withdrawShared(app,it) } }
+            else synchronized(rollLock) { hideFromGallery(marked) }
         }) {
             galleryRevision++
             if(it>0 && enabled) rollFailure()
-            else if(it>0) problem="Some photos marked as NSFW couldn’t be verified or hidden. Check your phone gallery and cloud backups."
+            else if(it>0) problem="Some files marked as NSFW couldn’t be verified or hidden. Check your phone gallery and cloud backups."
         }
     }
     internal var automaticImport by mutableStateOf(prefs.getBoolean("automaticImport",false))
@@ -440,7 +440,7 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         } catch(e:CancellationException) {
             throw e
         } catch(_:Exception) {
-            note("Couldn’t load or save photo privacy. Check your phone storage and retry before sharing.")
+            note("Couldn’t load or save privacy marks. Check your phone storage and retry before sharing.")
         }
     }
     private fun <T> importTask(label:String,work:suspend ()->T,done:(T)->Unit) {
@@ -453,11 +453,11 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
     // Called after explicit review, including the warning about existing
     // exports. Reconnecting and automatic import never remove public copies.
     internal fun setNsfw(items:List<Item>,marked:Boolean,done:()->Unit={}) {
-        if(items.isEmpty() || items.any { it.type==MediaType.VIDEO }) return
+        if(items.isEmpty()) return
         val source=items.firstNotNullOfOrNull { it.card }
         val current=card?.takeIf { canWriteCard && pendingCheck==null }
         if(source!=null && source!==current) {
-            problem="Reconnect the same writable card before changing photo privacy."
+            problem="Reconnect the same writable card before changing privacy marks."
             return
         }
         val withdraw=marked && !nsfwGallery
@@ -467,9 +467,9 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
             try {
                 val protected=if(!marked && galleryPublic) photos.privacy.load() else emptySet()
                 val count=photos.changePrivacy(items,current,marked,releases,{ hashes ->
-                    if(withdraw) for(item in photos.scan(migrate=false)) {
+                    if(withdraw) synchronized(rollLock) {
                         job.ensureActive()
-                        if(item.digest in hashes) synchronized(rollLock) { remaining+=withdrawShared(app,item) }
+                        remaining+=hideFromGallery(photos.scan(migrate=false).filter { it.digest in hashes })
                     }
                 }) {
                     job.ensureActive()
@@ -536,6 +536,45 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
 
     // Serialize receipt changes with private deletion. A slow video copy must
     // never block the UI, or resurrect an original after it moved to the bin.
+    // Work under rollLock so writing an index cannot race a change of
+    // ownership. Preserve every alias before retiring the shared bytes.
+    private fun hideFromGallery(items:List<Item>):Int {
+        val inherited=items.mapNotNull { it.payload()?.public }.distinct()
+        items.forEach { if(it.payload()?.public!=null) it.materialize() }
+        return items.sumOf { item ->
+            val old=inherited.firstOrNull { it.uri==item.sharedLink() }
+            if(old!=null && removeInherited(item,old)) 0 else withdrawShared(app,item)
+        }
+    }
+
+    private fun removeInherited(item:Item,old:PhonePayload.PublicFile,removeReceipt:Boolean=true):Boolean {
+        val uri=GalleryGrants(app).inheritedFile(old) ?: return false
+        if(item.sharedLink()!=old.uri) return false
+        val resolver=app.contentResolver
+        check(checkNotNull(resolver.openInputStream(uri)).use {
+            transfer(it,null,old.patch.sharedSize)==old.patch.sharedHash
+        })
+        check(android.provider.DocumentsContract.deleteDocument(resolver,uri))
+        if(removeReceipt) item.galleryReceipts(checkNotNull(item.local?.parentFile)).filter { it.isFile && it.readText()==old.uri }
+            .forEach { check(it.delete()) }
+        return true
+    }
+
+    private fun compactPublic(item:Item,uri:Uri,items:List<Item>) {
+        if(!phoneLibrary.started || !canPublish(item)) return
+        val copies=items.filter { it.digest==item.digest && it.local?.isFile==true && it.card==null }
+            .distinctBy { it.local }
+        if(copies.all { it.payload()?.public?.uri==uri.toString() }) return
+        if(item.sharedLink()!=uri.toString() || !item.restoredInGallery(app))
+            throw GalleryException(GalleryIssue.CHANGED)
+        val link=PhonePayload.publicCopy(app,item,uri)
+        for(copy in copies) {
+            check(canPublish(copy))
+            link.replace(checkNotNull(copy.local))
+        }
+        galleryRevision++
+    }
+
     private fun rollFailure() {
         earlierImportsPending=true
         prefs.edit().putBoolean("galleryBackfilled",false).apply()
@@ -567,6 +606,23 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                             // If another private receipt exists it could still
                             // represent a live copy. Never infer a group delete.
                             if(linked.size!=1) throw GalleryException(GalleryIssue.LINK)
+                            // If Android already removed the only physical file,
+                            // retire its local pointers. Never infer a RAW delete.
+                            if(state==GalleryMirror.State.REMOVED && group.all {
+                                val link=it.payload()?.public
+                                link!=null && link.uri==owner.sharedLink()
+                            }) {
+                                check(mirror.Snapshot(direct=true).state(owner)==state)
+                                autoImports.rememberDeletion(group)
+                                group.forEach { photos.retireMissingLink(it) }
+                                changed=true
+                                mirror.forget(owner)
+                                galleryResult(owner,null)
+                                return@synchronized
+                            }
+                            // Undo must remain possible if Android immediately
+                            // empties its bin or an old Documents file is retired.
+                            for(copy in group) copy.materialize()
                             val plan=photos.planDeletion(null,group,releases,expandPairs=false,
                                 checkActive={job.ensureActive()})
                             val result=plan.execute(beforePrivateDelete={ items ->
@@ -587,7 +643,9 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                             // unresolved until the owner chooses what to do.
                             if(backfill) syncOne(owner)
                         }
-                        GalleryMirror.State.PRESENT -> Unit
+                        GalleryMirror.State.PRESENT -> if(backfill) {
+                            owner.sharedLink()?.let { compactPublic(owner,Uri.parse(it),group) }
+                        }
                     }
                 } catch(e:Exception) { recordFailure(owner,e) }
             }
@@ -629,12 +687,13 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         return false
     }
 
-    private fun syncOne(item:Item,separate:Boolean=false,explicit:Boolean=false,recovering:List<Item> = emptyList()):Uri?=synchronized(rollLock) {
+    private fun syncOne(item:Item,separate:Boolean=false,explicit:Boolean=false,recovering:List<Item> = emptyList(),
+                        imported:List<Item> = emptyList()):Uri?=synchronized(rollLock) {
         if(!galleryPublic || !item.rollEligible || !canPublish(item)) return null
         val undo=recovering.isNotEmpty()
         var target=item
         try {
-            val candidates=(phone.asSequence()+recovering+item).filter {
+            val candidates=(phone.asSequence()+recovering+imported+item).filter {
                 it.digest==item.digest && it.rollEligible && it.local?.isFile==true && it.hasSharedReceipt()
             }.distinctBy { it.local }.toList()
             val owner=if(candidates.size>1) candidates.firstOrNull { it.hasGalleryRow(app) } ?: item
@@ -646,9 +705,34 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
             // revoked access after reinstalling. Never publish over it on
             // reconnect, retry or rotation. Reconcile only trusted links.
             if(undo) mirror.undo(owner)
-            if(!undo && !separate && owner.hasSharedReceipt() && !owner.hasGalleryRow(app))
+            if(!undo && !separate && owner.hasSharedReceipt() && !owner.hasGalleryRow(app) &&
+                owner.payload()?.public?.let { GalleryGrants(app).inheritedFile(it) }==null)
                 throw GalleryException(GalleryIssue.LINK)
             val turns=rotation(owner.rotationKey)
+            val linked=owner.payload()?.public
+            val aliases=(phone+recovering+imported+item+owner).filter {
+                it.digest==owner.digest && it.local?.isFile==true
+            }.distinctBy { it.local }
+            val inherited=linked?.let { GalleryGrants(app).inheritedFile(it) }
+            val receipt=owner.galleryReceipts(checkNotNull(owner.local.parentFile))
+                .get(if(owner.type==MediaType.VIDEO) 0 else turns)
+            if(inherited!=null && !separate && receipt.isFile && receipt.readText()==linked.uri) {
+                // Older installations can open these files through the
+                // approved folder even though MediaStore no longer owns them.
+                val existing=checkNotNull(owner.payload())
+                if(explicit) existing.verify()
+                for(alias in aliases) if(alias.payload()!=existing) {
+                    check(canPublish(alias))
+                    existing.replace(checkNotNull(alias.local))
+                    galleryRevision++
+                }
+                galleryResult(owner,null)
+                return inherited
+            }
+            if(linked!=null && (separate || !receipt.isFile || receipt.readText()!=linked.uri)) {
+                for(copy in aliases) if(copy.payload()?.public!=null) copy.materialize()
+                if(inherited!=null && !separate) check(removeInherited(owner,linked))
+            }
             val result=when {
                 separate -> {
                     val uri=expose(app,owner,turns,roll=true,separate=true,allowed=allowed)
@@ -666,6 +750,7 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
             }
             if(result!=null) {
                 if(mirror.verified(owner,result) && galleryReady) galleryRevision++
+                compactPublic(owner,result,aliases)
                 if(undo) for(other in candidates) {
                     // Recovering one of two identical imports can bring
                     // back an obsolete receipt. Keep the surviving link
@@ -735,7 +820,7 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                 // A second card or a new file number can give one photo
                 // several private originals. Reuse its existing receipt.
                 val owner=originals.firstOrNull { it.hasSharedReceipt() }
-                syncOne(owner ?: originals.first(),recovering=if(undo) originals else emptyList())
+                syncOne(owner ?: originals.first(),recovering=if(undo) originals else emptyList(),imported=originals)
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { failed++ }
             if(report) progress=(index+1).toFloat()/groups.size
@@ -749,7 +834,7 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         return { item ->
             if(item.rollEligible) {
                 val group=known.getOrPut(item.digest) { listOf(item) }
-                try { syncOne(group.firstOrNull { it.hasSharedReceipt() } ?: item) }
+                try { syncOne(item,imported=group) }
                 catch(e:Exception) { rollFailure();throw e }
             }
         }
@@ -965,9 +1050,9 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         }) { uris ->
             if(uris.size!=items.size) {
                 if(galleryFailures.isNotEmpty()) showGalleryFailures=true
-                else problem="This photo stays private. Review the NSFW option in Settings."
+                else problem="This file stays private. Review the NSFW option in Settings."
             } else if(uris.size==1) open(uris.single())
-            else note("Copies saved to your phone gallery. Private originals are still here.")
+            else note("Saved to your phone gallery.")
         }
     }
     fun importBackup(file: File?=null, web: Uri?=null, document: Uri?=null) {
@@ -976,7 +1061,7 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
             val advance: (Float)->Unit = { job.ensureActive();progress=it }
             val previous=phone.mapTo(hashSetOf()) { it.digest }
             val restored=when {
-                file!=null -> RestoreMedia.zipReport(file,photos,advance)
+                file!=null -> PhonePayload.zip(file) { RestoreMedia.zipReport(it,photos,advance) }
                 web!=null -> RestoreMedia.webReport(AndroidDrive(resolver,web,false),photos,advance)
                 document!=null -> {
                     val cache=File.createTempFile("archive",".zip",app.cacheDir)
@@ -1153,7 +1238,7 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                 job.ensureActive()
                 if(attached!=null) requireSameCard(attached)
             }
-            photos.planGalleryRemoval(items,attached,releases,::galleryItems,rawOnly,guard)
+            photos.planGalleryRemoval(items,attached,releases,::galleryItems,rawOnly,active=guard)
         },ready)
     }
 
@@ -1163,7 +1248,7 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
         }
     }
 
-    internal fun deleteMedia(phone:MediaDeletion?,camera:MediaDeletion?,done:()->Unit) {
+    internal fun deleteMedia(phone:MediaDeletion?,camera:MediaDeletion?,keeping:MediaDeletion?=null,done:()->Unit) {
         if(phone==null && camera==null) return
         require(phone?.card==null && (camera==null || camera.card!=null))
         val current=camera?.card
@@ -1178,6 +1263,10 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
             val results=mutableListOf<DeletionResult>()
             if(phone!=null) results+=photos.importing(::showPhone) {
                 synchronized(rollLock) {
+                    val inherited=phone.items.associateWith { it.payload()?.public }
+                    // Recently deleted needs real bytes independent of both
+                    // the Android gallery and the active Documents library.
+                    for(item in phone.items) { guard();item.materialize() }
                     val result=phone.execute(beforePrivateDelete={ autoImports.rememberDeletion(it) },checkActive=guard)
                     val remaining=if(!galleryPublic) 0 else result.trashed.sumOf { entry ->
                         if(!entry.item.rollEligible || !entry.item.hasSharedReceipt()) return@sumOf 0
@@ -1185,7 +1274,14 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                             it.digest==entry.item.digest && it.rollEligible && it.local?.isFile==true
                         }
                         // A second private import can still need the same copy.
-                        if(surviving!=null && runCatching { syncOne(surviving) }.getOrNull()==null) 1
+                        val prior=inherited.entries.firstOrNull { it.key.key==entry.item.key }?.value
+                        if(surviving!=null) {
+                            val live=runCatching { syncOne(surviving) }.getOrNull() ?: return@sumOf 1
+                            val retired=entry.item.sharedLink()
+                            if(live.toString()==retired || surviving.payload()?.public?.uri==retired)
+                                return@sumOf 0
+                        }
+                        if(prior!=null && removeInherited(entry.item,prior,removeReceipt=false)) 0
                         else withdrawShared(app,entry.item,retainReceipts=true)
                     }
                     if(remaining>0) note("Some gallery copies changed or couldn’t be removed. Check your phone gallery.")
@@ -1193,7 +1289,15 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
                 }
             }
             if(camera!=null && current!=null && results.none { it.failure!=null }) {
-                try { results+=camera.execute(checkActive=guard) }
+                try {
+                    results+=if(phone==null && keeping!=null) camera.executeKeepingPhone(keeping,guard) { item ->
+                        item.payload()?.public?.let { reference ->
+                            check(GalleryGrants(app).isLive(reference)) {
+                                "The phone copy changed. Check it before deleting from the camera."
+                            }
+                        }
+                    } else camera.execute(checkActive=guard)
+                }
                 finally { refreshAfterDeletion(current) }
             }
             results
@@ -1224,6 +1328,10 @@ class Hub @JvmOverloads constructor(private val app: Application,enableGallery:B
     }
 
     private fun archives() = SavedBackup.list(backupsDir)
+
+    internal suspend fun refreshLibraryBackups() {
+        backups=withContext(Dispatchers.IO) { archives() }
+    }
 
     internal fun backupLock(backup:SavedBackup):String? = when {
         busy!=null || live.transferring || live.syncing -> "Wait for the current task to finish."

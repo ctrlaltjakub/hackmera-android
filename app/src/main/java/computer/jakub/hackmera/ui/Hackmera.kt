@@ -38,6 +38,7 @@ import computer.jakub.hackmera.startupPanel
 import computer.jakub.hackmera.R
 import computer.jakub.hackmera.camera.*
 import computer.jakub.hackmera.media.transfer
+import computer.jakub.hackmera.media.openPayload
 import kotlinx.coroutines.flow.collectLatest
 import java.io.File
 
@@ -533,13 +534,15 @@ internal const val RemoteToFiles="Stop recording and wait for saving to finish. 
     val context=LocalContext.current
     var which by rememberSaveable { mutableStateOf("") }
     val save=rememberLauncherForActivityResult(CreateDocument("application/zip")) { target ->
-        val file=hub.backups.firstOrNull { it.token==which }?.file
+        val backup=hub.backups.firstOrNull { it.token==which }
+        val file=backup?.file
         if (target!=null && file!=null) hub.runTask("Exporting backup",{
             val resolver=context.contentResolver
-            val hash=file.inputStream().use { src ->
-                requireNotNull(resolver.openOutputStream(target)).use { transfer(src,it,file.length()) }
+            val bytes=checkNotNull(backup).bytes
+            val hash=file.openPayload(bytes).use { src ->
+                requireNotNull(resolver.openOutputStream(target)).use { transfer(src,it,bytes) }
             }
-            requireNotNull(resolver.openInputStream(target)).use { check(hash==transfer(it,null,file.length())) { "The exported copy failed verification." } }
+            requireNotNull(resolver.openInputStream(target)).use { check(hash==transfer(it,null,bytes)) { "The exported copy failed verification." } }
         }) { hub.note("Export verified.") }
     }
     val importZip=rememberLauncherForActivityResult(OpenDocument()) { uri ->

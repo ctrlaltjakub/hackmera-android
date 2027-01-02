@@ -20,7 +20,7 @@ internal data class SavedBackup private constructor(
             if(file.extension!="zip") return null
             val info=Files.readAttributes(file.toPath(),BasicFileAttributes::class.java,NOFOLLOW_LINKS)
             if(!info.isRegularFile) return null
-            return SavedBackup(file,info.size(),info.lastModifiedTime().toMillis(),
+            return SavedBackup(file,PhonePayload.read(file)?.size ?: info.size(),info.lastModifiedTime().toMillis(),
                 "${info.fileKey()}/${info.lastModifiedTime()}")
         }
 

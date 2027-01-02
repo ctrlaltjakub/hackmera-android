@@ -71,6 +71,64 @@ class PhotoPrivacyTest {
         for((path,bytes) in data) assertArrayEquals(bytes,drive.root.resolve(path).readBytes())
     }
 
+    @Test fun mixedSelectionProtectsTheVideoBeforeImportAndLetsItBeUnmarkedSeparately()=runBlocking {
+        val drive=camera(photo,movie)
+        val before=inspect(drive,releases)
+        val phone=library()
+        val video=before.items().single { it.type==MediaType.VIDEO }
+        val hash=data.getValue(movie).sha256()
+        assertNull(phone.privacy.marked(video))
+        phone.privacy.load()
+        assertEquals(false,phone.privacy.marked(video))
+        assertEquals(2,phone.changePrivacy(before.items(),before,true,releases))
+        assertNull(phone.privacy.marked(video))
+        assertEquals(true,phone.privacy.marked(video,hash))
+        val card=inspect(drive,releases)
+        val other=library()
+        other.privacy.load()
+        val clip=card.items().single { it.type==MediaType.VIDEO }
+        assertNull(other.privacy.marked(clip))
+        assertNull(other.privacy.marked(clip,hash))
+        other.privacy.observe(card) { other.scan() }
+        assertEquals(true,other.privacy.marked(clip,hash))
+        var published=false
+        other.importCard(card.items(),publish={ if(other.privacy.canPublish(it,false)) published=true })
+        assertFalse(published)
+        val saved=other.scan().single { it.type==MediaType.VIDEO }
+        assertTrue(other.privacy.canPublish(saved,true))
+        assertEquals(1,other.changePrivacy(listOf(saved),card,false,releases))
+        assertTrue(other.privacy.canPublish(saved,false))
+        assertEquals(marker,inspect(drive,releases).files.single { it.privacyMarker }.key)
+        assertArrayEquals(data.getValue(movie),drive.root.resolve(movie).readBytes())
+    }
+
+    @Test fun offlineVideoMarkSyncsByFullContentsEvenWhenTwoMoviesShareAPoster() {
+        val drive=camera(movie)
+        val original=ByteArray(600_000) { it.toByte() }
+        val file=drive.root.resolve(movie).apply { writeBytes(original) }
+        val phone=library()
+        val saved=phone.import(inspect(drive,releases).items().single())
+        assertEquals(0,phone.changePrivacy(listOf(saved),null,true,releases))
+        val reopened=Collection(phone.folder)
+        reopened.privacy.load()
+        assertFalse(reopened.privacy.canPublish(saved,false))
+        val replacement=original.clone().apply { this[lastIndex]=1 }
+        file.writeBytes(replacement)
+        val reused=inspect(drive,releases)
+        assertEquals(false,reopened.privacy.marked(reused.items().single(),replacement.sha256()))
+        assertEquals(0,reopened.syncPrivacy(listOf(saved),reused,releases))
+        val renamed=drive.root.resolve("DCIM/MOVI0003.AVI").apply { writeBytes(original) }
+        assertEquals(1,reopened.syncPrivacy(listOf(saved),inspect(drive,releases),releases))
+        val marked=inspect(drive,releases)
+        assertEquals(saved.digest,drive.readPrivacy(marked.files.single { it.privacyMarker }))
+        val selected=marked.items().single { it.file.name==renamed.name }
+        assertEquals(1,reopened.changePrivacy(listOf(selected),marked,false,releases))
+        assertTrue(inspect(drive,releases).files.none { it.privacyMarker })
+        assertTrue(reopened.privacy.canPublish(saved,false))
+        assertArrayEquals(replacement,file.readBytes())
+        assertArrayEquals(original,renamed.readBytes())
+    }
+
     @Test fun renamedPhotoStillCannotBePublishedAsAVideo() {
         val drive=camera(movie)
         drive.root.resolve(movie).writeBytes(image)

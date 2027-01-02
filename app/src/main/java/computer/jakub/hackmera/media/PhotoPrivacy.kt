@@ -10,7 +10,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 // Keep the card name short. The prefix only locates a candidate. The complete
-// digest inside the marker identifies the unedited JPEG or RAW bytes.
+// digest inside the marker identifies the unedited photo or video bytes.
 private val identity=Regex("[0-9a-f]{64}")
 private val marker=Regex("""DCIM/HMPRIV/[0-9A-F]{8}\.HMP""")
 internal val Entry.privacyMarker get()=!directory && marker.matches(key)
@@ -19,7 +19,7 @@ internal fun privacyPath(hash:String):String {
     return "DCIM/HMPRIV/${hash.take(8).uppercase()}.HMP"
 }
 internal fun privacyBytes(hash:String)="Hackmera NSFW 1 $hash\r\n".toByteArray()
-private const val INVALID="Can’t verify the privacy marker. Check the card before sharing this photo."
+private const val INVALID="Can’t verify the privacy marker. Check the card before sharing this file."
 
 internal fun Drive.readPrivacy(file:Entry):String {
     check(file.privacyMarker && file.size in 1..128) { INVALID }
@@ -105,8 +105,11 @@ internal class PhotoPrivacy(private val folder:File) {
 
     fun marked(item:Item,rotationKey:String?=null):Boolean? {
         // An imported original keeps its privacy even if its extension changed.
-        if(item.type==MediaType.VIDEO && item.digest.isEmpty()) return false
         val hash=item.digest.ifEmpty { rotationKey?.removePrefix("original:").orEmpty() }
+        // A poster contains just the beginning of a movie. Skip reading the
+        // whole clip over USB only if neither device has any possible mark.
+        if(item.type==MediaType.VIDEO && hash.isEmpty() && phone?.isEmpty()==true &&
+            seen.isEmpty() && item.card?.files?.none { it.privacyMarker }==true) return false
         return lookup(hash,item.card)
     }
 

@@ -57,8 +57,8 @@ class GalleryCopiesTest {
     }
 
     @Test fun sharedRemovalRequiresExplicitChoiceAndUsesTheVerifiedSubset() {
-        val phone=RemovalSummary(listOf(jpeg.file.name,raw.file.name),1174,false,true)
-        val camera=RemovalSummary(listOf(jpeg.file.name),150,false,false)
+        val phone=RemovalSummary(listOf(jpeg.file,raw.file))
+        val camera=RemovalSummary(listOf(jpeg.file))
         val writable=mutableStateOf(true)
         var result:Pair<Boolean,Boolean>?=null
         test.setContent {
@@ -66,13 +66,15 @@ class GalleryCopiesTest {
                 GalleryRemovalDialog(phone,camera,false,true,writable.value,{}) { p,c -> result=p to c }
             }
         }
-        test.onNodeWithText("Phone · 2 files",substring=true).assertExists()
-        test.onNodeWithText("Camera · 1 file",substring=true).assertExists()
+        test.onNode(hasText("Phone only") and hasText("1 JPEG · 1 RAW") and hasText(raw.file.name,substring=true)).assertExists()
+        test.onNode(hasText("Camera only") and hasText("1 JPEG") and hasText(jpeg.file.name)).assertExists()
         val confirm=test.onNodeWithText("Delete")
         confirm.assertIsNotEnabled()
         for((label,expected) in listOf("Phone only" to (true to false),"Camera only" to (false to true),"Both" to (true to true))) {
             test.onNodeWithText(label).performScrollTo().performClick()
             test.onNodeWithText(label).assertIsSelected()
+            val warning=test.onNodeWithText("Camera deletion is permanent.")
+            if(expected.second) warning.assertExists() else warning.assertDoesNotExist()
             confirm.assertIsEnabled().performClick()
             test.runOnIdle { assertEquals(expected,result) }
         }
@@ -83,12 +85,13 @@ class GalleryCopiesTest {
     }
 
     @Test fun pairedRawChoicePreservesJpegsAndCancellationNeverDeletes() {
-        val plan=RemovalSummary(listOf(raw.file.name),1024,false,false)
+        val plan=RemovalSummary(listOf(raw.file))
         var cancelled=false
         test.setContent {
             Theme { GalleryRemovalDialog(plan,plan,true,true,true,{cancelled=true}) { _,_-> fail("Cancelled") } }
         }
         test.onNodeWithText("Your JPEG photos stay in place.").assertExists()
+        test.onNodeWithText(raw.file.name).assertExists()
         test.onNodeWithText("Delete RAW only").assertIsNotEnabled()
         test.onNodeWithText("Both").performScrollTo().performClick()
         test.onNodeWithText("Delete RAW only").assertIsEnabled()
@@ -97,19 +100,36 @@ class GalleryCopiesTest {
     }
 
     @Test fun reusedNamesOnDifferentDevicesRemainDistinctAndOnlyPhoneRemovalWarnsAboutSyncedCopies() {
-        val phone=RemovalSummary(listOf(jpeg.file.name),150,false,false,listOf("one"))
+        val phone=RemovalSummary(listOf(jpeg.file),listOf("one"))
         val camera=phone.copy(contents=listOf("two"))
         test.setContent {
             Theme {
                 GalleryRemovalDialog(phone,camera,false,true,true,{},syncGallery=true) { _,_-> fail("Cancelled") }
             }
         }
-        test.onNodeWithText("Phone · 1 file",substring=true).assertExists()
-        test.onNodeWithText("Camera · 1 file",substring=true).assertExists()
-        val warning=test.onNodeWithText("synced copies",substring=true)
+        test.onNodeWithText("Same names, different files.").assertExists()
+        test.onNode(hasText("Phone only") and hasText(jpeg.file.name)).assertExists()
+        test.onNode(hasText("Camera only") and hasText(jpeg.file.name)).assertExists()
+        val warning=test.onNodeWithText("phone gallery",substring=true)
         test.onNodeWithText("Camera only").performScrollTo().performClick()
         warning.assertDoesNotExist()
         test.onNodeWithText("Phone only").performScrollTo().performClick()
         warning.assertExists()
+    }
+
+    @Test fun matchingBatchesShowTypeCountsOnceWithoutListingEveryFilename() {
+        val movies=listOf("MOVI0002.AVI","MOVI0003.MP4").map { Entry("DCIM/$it",it,1234,42) }
+        val files=listOf(jpeg.file,raw.file)+movies
+        val plan=RemovalSummary(files,files.map { it.token })
+        val camera=plan.copy(files=files.map { it.copy(token="card-"+it.token) })
+        test.setContent {
+            Theme { GalleryRemovalDialog(plan,camera,false,true,true,{}) { _,_-> fail("Unconfirmed") } }
+        }
+        test.onNodeWithText("1 JPEG · 1 RAW · 2 videos").assertExists()
+        test.onNodeWithText(jpeg.file.name,substring=true).assertDoesNotExist()
+        test.onNodeWithText("Delete").assertIsNotEnabled()
+        test.onNodeWithText("Both").performScrollTo().performClick()
+        test.onNodeWithText("Camera deletion is permanent.").assertExists()
+        test.onNodeWithText("Recently deleted for 30 days",substring=true).assertExists()
     }
 }

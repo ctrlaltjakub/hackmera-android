@@ -17,7 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal data class LibraryResult(val restored:Boolean,val originals:Int,val backups:Int,val films:Int)
+internal data class LibraryResult(val restored:Boolean,val originals:Int,val backups:Int,val films:Int,val unavailable:Int=0)
 
 /** Access to the phone library is independent of every camera grant. No data
  * under this tree can grant permission to communicate with a USB device. */
@@ -28,6 +28,8 @@ internal class LibraryStore(private val context:Context) {
         private const val documents="primary:Documents"
         private const val library="$documents/Hackmera"
         private const val flags=Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        fun tree(context:Context):Uri?=context.getSharedPreferences("library-store",Context.MODE_PRIVATE)
+            .getString("tree",null)?.let(Uri::parse)?.takeIf(::accepts)
         internal fun accepts(tree:Uri):Boolean=runCatching {
             tree.scheme=="content" && tree.authority==authority && DocumentsContract.isTreeUri(tree) &&
                 DocumentsContract.getTreeDocumentId(tree) in setOf(documents,library)
@@ -49,7 +51,7 @@ internal class LibraryStore(private val context:Context) {
         }.getOrDefault(false)
         putExtra(DocumentsContract.EXTRA_INITIAL_URI,
             DocumentsContract.buildDocumentUri(authority,if(existing) library else documents))
-        addFlags(flags or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+        addFlags(Companion.flags or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
     }
 
     suspend fun connect(tree:Uri,progress:(String)->Unit={}):LibraryResult=withContext(Dispatchers.IO) {
@@ -59,10 +61,14 @@ internal class LibraryStore(private val context:Context) {
             resolver.takePersistableUriPermission(tree,flags)
             try {
                 mirror(tree,true,progress).also {
+                    saved.edit().remove("opening").apply()
                     if(old!=null && old!=tree) release(old)
                 }
+            } catch(e:GalleryPermission) {
+                saved.edit().putString("opening",tree.toString()).apply()
+                throw e
             } finally {
-                if(tree!=folder) release(tree)
+                if(tree!=folder && saved.getString("opening",null)!=tree.toString()) release(tree)
             }
         }
     }
@@ -75,11 +81,17 @@ internal class LibraryStore(private val context:Context) {
 
     private suspend fun mirror(tree:Uri,connect:Boolean,progress:(String)->Unit):LibraryResult {
         val scope=currentCoroutineContext()
-        val files=PhoneFolder(resolver,tree,connect)
+        val files=PhoneFolder(resolver,tree,connect,GalleryGrants(context),saved)
         val transfer=LibraryMirror(context.noBackupFilesDir,files,progress) { scope.ensureActive() }
-        return transfer.run(saved.getString("revision",null),connect,settings::snapshot,settings::merge) { revision ->
-            check(saved.edit().putString("tree",tree.toString()).putString("revision",revision).commit()) {
-                "Couldn’t remember this phone folder. Reconnect it to try again."
+        return synchronized(rollLock) {
+            // Android can stop the process between the final rename and
+            // the preference commit. Resume only our exact pending index.
+            val pending=saved.getString("publishing",null)?.takeIf { it in files.files }
+            val expected=if(connect) saved.getString("revision",null) else pending ?: saved.getString("revision",null)
+            transfer.run(expected,connect,settings::snapshot,settings::merge) { revision ->
+                check(saved.edit().remove("publishing").putString("tree",tree.toString()).putString("revision",revision).commit()) {
+                    "Couldn’t remember this phone folder. Reconnect it to try again."
+                }
             }
         }
     }
@@ -87,23 +99,20 @@ internal class LibraryStore(private val context:Context) {
     private fun release(tree:Uri) {
         runCatching { resolver.releasePersistableUriPermission(tree,flags) }
     }
-    fun disconnect() {
-        check(serial.tryLock()) { "Wait for the phone library to finish saving." }
-        try {
-            val old=folder
-            // Remember which copy this installation last wrote. Resuming the
-            // same folder must not bring back files deleted while disconnected.
-            saved.edit().remove("tree").apply()
-            old?.let(::release)
-        } finally { serial.unlock() }
-    }
-
     /** Access only direct children of the exact primary Documents/Hackmera
      * folder. URI ids, like display names, must match at creation and rename. */
-    private class PhoneFolder(val resolver:ContentResolver,val tree:Uri,create:Boolean):LibraryVolume {
+    private class PhoneFolder(val resolver:ContentResolver,val tree:Uri,create:Boolean,private val grants:GalleryGrants,
+                              private val saved:android.content.SharedPreferences):LibraryVolume {
+        override val primary=true
+        override fun reconnect(files:List<computer.jakub.hackmera.media.PhonePayload.PublicFile>)=grants.reconnect(files)
+        private val sections=setOf("RAW","Private","Backups")
+        private val folders=mutableSetOf<String>()
+        private val locations=mutableMapOf<String,String>()
+        override fun area(name:String)=locations[name].orEmpty()
+        private fun id(area:String)=if(area.isEmpty()) library else "$library/$area"
         private fun uri(id:String)=DocumentsContract.buildDocumentUriUsingTree(tree,id)
         private val root=uri(library)
-        private fun file(name:String)=uri("$library/$name")
+        private fun file(name:String)=uri(id(area(name))+"/$name")
         override val files=mutableMapOf<String,Long>()
         init {
             val directory=DocumentsContract.getTreeDocumentId(tree)
@@ -112,18 +121,46 @@ internal class LibraryStore(private val context:Context) {
                 val result=DocumentsContract.createDocument(resolver,uri(documents),Document.MIME_TYPE_DIR,"Hackmera")
                 check(result==root) { "Couldn’t create Documents/Hackmera. Choose that folder on this phone." }
             }
-            val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,library)
+            scan("")
+            for(section in folders) scan(section)
+            // Clean up just the temporary name recorded by this installation.
+            // Never use a filename prefix alone to claim someone else's file.
+            saved.getString("writing",null)?.let { pending ->
+                if(Regex("HM-writing-[0-9a-f-]{36}[.]bin").matches(pending)) remove(pending)
+                check(saved.edit().remove("writing").commit())
+            }
+        }
+        private fun scan(area:String) {
+            val parent=id(area)
+            val children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent)
             val columns=arrayOf(Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_SIZE,Document.COLUMN_MIME_TYPE)
             checkNotNull(resolver.query(children,columns,null,null,null)).use { rows ->
                 check(!rows.extras.getBoolean(DocumentsContract.EXTRA_LOADING,false))
                 while(rows.moveToNext()) {
-                    if(rows.getString(3)==Document.MIME_TYPE_DIR) continue
                     val name=rows.getString(1)
-                    if(!name.startsWith("HM-")) continue
-                    check(rows.getString(0)=="$library/$name" && !rows.isNull(2) &&
+                    if(rows.getString(3)==Document.MIME_TYPE_DIR) {
+                        if(area.isEmpty() && name in sections && rows.getString(0)=="$parent/$name") folders+=name
+                        continue
+                    }
+                    if(!name.startsWith("HM-") || area.isNotEmpty() && !name.startsWith("HM-file-")) continue
+                    check(rows.getString(0)=="$parent/$name" && !rows.isNull(2) &&
                         files.put(name,rows.getLong(2))==null)
+                    locations[name]=area
                 }
             }
+        }
+        override fun organize(name:String,area:String) {
+            require(area in sections && name in files && area(name).isEmpty())
+            val directory=uri(id(area))
+            if(area !in folders) {
+                check(DocumentsContract.createDocument(resolver,root,Document.MIME_TYPE_DIR,area)==directory)
+                folders+=area
+            }
+            val moved=try { DocumentsContract.moveDocument(resolver,file(name),root,directory) }
+                catch(_:UnsupportedOperationException) { return }
+            if(moved==null) return
+            check(moved==uri(id(area)+"/$name"))
+            locations[name]=area
         }
         private fun exists():Boolean {
             // ExternalStorageProvider rejects even a metadata query on a missing
@@ -148,6 +185,7 @@ internal class LibraryStore(private val context:Context) {
         override fun publish(name:String,size:Long,write:(OutputStream)->Unit,verify:(InputStream)->Unit) {
             check(name !in files)
             val temp="HM-writing-${UUID.randomUUID()}.bin"
+            check(saved.edit().putString("writing",temp).commit())
             val uri=checkNotNull(DocumentsContract.createDocument(resolver,root,"application/octet-stream",temp))
             check(uri==file(temp))
             try {
@@ -157,17 +195,24 @@ internal class LibraryStore(private val context:Context) {
                     stream.fd.sync()
                 }
                 read(uri).use(verify)
+                if(name.startsWith("HM-index-")) check(saved.edit().putString("publishing",name).commit())
                 check(DocumentsContract.renameDocument(resolver,uri,name)==file(name)) {
                     "Android couldn’t finish the phone library copy. Check your storage."
                 }
                 files[name]=size
+                saved.edit().remove("writing").apply()
             } catch(e:Exception) {
                 runCatching { DocumentsContract.deleteDocument(resolver,uri) }
                 throw e
             }
         }
         override fun remove(name:String) {
-            if(name in files && DocumentsContract.deleteDocument(resolver,file(name))) files.remove(name)
+            if(name in files) {
+                check(DocumentsContract.deleteDocument(resolver,file(name))) {
+                    "Couldn’t remove the old library file. Reconnect Documents/Hackmera to retry."
+                }
+                files.remove(name)
+            }
         }
     }
 }

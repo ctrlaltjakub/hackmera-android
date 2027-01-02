@@ -40,6 +40,18 @@ internal fun Collection.planDeletion(
 
 internal data class DeletionTarget(val item:Item,val digest:String,val record:String?,val receipts:Map<String,String>)
 
+// A selected file and an inferred copy are different decisions. Only infer
+// the latter from the full camera bytes and the exact reviewed capture record.
+// In particular, two omitted fingerprints must not turn a malformed HMR into
+// evidence that neither side has one.
+private data class CopyIdentity(val type:MediaType,val size:Long,val digest:String,val record:String?)
+private val DeletionTarget.identity:CopyIdentity? get() {
+    if(item.file.size<=0 || item.record!=null && record==null) return null
+    if(item.card!=null && item.file.key=="DCIM/${item.file.base}.JPG" &&
+        item.card.index["HMETA/${item.file.base}.HMR"]!=item.record) return null
+    return CopyIdentity(item.type,item.file.size,digest,record)
+}
+
 private fun File.receiptHash():String {
     check(Files.isRegularFile(toPath(),NOFOLLOW_LINKS) && length() in 1..8192) { PRIVATE }
     return inputStream().use { transfer(it,null,length()) }
@@ -175,6 +187,41 @@ internal class MediaDeletion private constructor(
     }
 
     internal val digests get()=targets.associate { it.item.key to it.digest }
+    internal val reviewed get()=targets.associateBy { it.item.key }
+
+    // Only narrow a reviewed selection. A user declining the companion
+    // must not pull it back through another pair expansion or a filename.
+    internal fun retaining(picked:List<DeletionTarget>):MediaDeletion? {
+        val keys=picked.mapTo(hashSetOf()) { it.item.key }
+        val partners=picked.mapNotNullTo(hashSetOf()) { it.identity }
+        val keep=targets.filter { it.item.key in keys || it.identity in partners &&
+            picked.any { other -> other.item.card !== card && it.identity==other.identity } }
+        if(keep.isEmpty()) return null
+        if(keep.size==targets.size) return this
+        val filtered=Selection(selection.library,card,keep.map { it.item },selection.releases,
+            selection.cameraItems,rawOnly,false)
+        return MediaDeletion(filtered,DeletionReview(keep,false))
+    }
+
+    /** Only for a camera-only choice with a reviewed phone side. The user
+     * can also select camera-only originals in a mixed batch. Revalidate
+     * the exact matches without adding or removing targets from the plan. */
+    internal fun executeKeepingPhone(phone:MediaDeletion,checkActive:()->Unit={},
+                                     checkSurvivor:(Item)->Unit={}):DeletionResult {
+        require(card!=null && phone.card==null && selection.library===phone.selection.library &&
+            phone.rawOnly==rawOnly)
+        val copies=phone.targets.groupBy { it.identity }
+        fun verify(target:DeletionTarget) {
+            val id=target.identity ?: return
+            val matches=copies[id] ?: return
+            check(!phone.used.get()) { CHANGED }
+            for(copy in matches) {
+                check(selection.library.deletionTarget(copy.item,checkActive)==copy) { CHANGED }
+                checkSurvivor(copy.item)
+            }
+        }
+        return remove({},checkActive,verifySurvivor=::verify)
+    }
 
     /** Check every backup before the first removal. Then reopen each one
      * immediately before its camera original would be removed. Missing keys
@@ -194,7 +241,8 @@ internal class MediaDeletion private constructor(
     }
 
     private fun remove(beforePrivateDelete:(List<Item>)->Unit,checkActive:()->Unit,
-                       backups:Map<String,Item>?=null,beforeErase:()->Unit={},afterRemoval:(Int)->Unit={}):DeletionResult {
+                       backups:Map<String,Item>?=null,beforeErase:()->Unit={},afterRemoval:(Int)->Unit={},
+                       verifySurvivor:((DeletionTarget)->Unit)?=null):DeletionResult {
         val camera=card
         val removed=mutableListOf<Item>()
         val trashed=mutableListOf<DeletedOriginal>()
@@ -206,10 +254,11 @@ internal class MediaDeletion private constructor(
         return try {
             // Check the whole selection before even the first mutation.
             check(selection.review(checkActive)==review) { CHANGED }
+            if(verifySurvivor!=null) targets.forEach(verifySurvivor)
             checkActive()
             if(camera==null) beforePrivateDelete(items)
             val remaining=camera?.index?.toMutableMap()
-            fun removeCard(file:Entry,hash:String,backup:Item?=null,confirmed:()->Unit) {
+            fun removeCard(target:DeletionTarget,file:Entry,hash:String,backup:Item?=null,confirmed:()->Unit) {
                 val drive=checkNotNull(camera).drive
                 val expected=checkNotNull(remaining)
                 current=file.name
@@ -221,6 +270,7 @@ internal class MediaDeletion private constructor(
                     selection.library.confirmRaw(backup,hash,checkActive)
                     beforeErase()
                 }
+                verifySurvivor?.invoke(target)
                 checkActive()
                 attempted=true
                 drive.delete(file)
@@ -235,8 +285,8 @@ internal class MediaDeletion private constructor(
                 if(camera!=null) {
                     val backup=backups?.get(item.key)
                     if(backups!=null && backup==null) continue
-                    removeCard(item.file,target.digest,backup) { removed.add(item) }
-                    if(target.record!=null) removeCard(checkNotNull(item.record),target.record) { count++ }
+                    removeCard(target,item.file,target.digest,backup) { removed.add(item) }
+                    if(target.record!=null) removeCard(target,checkNotNull(item.record),target.record) { count++ }
                     afterRemoval(removed.size)
                 } else {
                     check(selection.library.deletionTarget(item,checkActive)==target) { CHANGED }
@@ -269,31 +319,37 @@ internal fun Collection.deletionChoices(primary:MediaDeletion,connected:Card?,re
     check(!fromCamera || primary.card===connected) { DRIVE }
     if(connected==null || !connected.writable) return DeletionChoices(primary,null)
     val other=if(fromCamera) scan(migrate=false) else cameraItems(connected)
-    val keys=primary.digests
-    val wanted=keys.values.toHashSet()
-    val buckets=primary.items.groupBy { it.type to it.file.size }
+    val wanted=primary.reviewed.values.mapNotNull { it.identity }.groupingBy { it }.eachCount()
+        .filterValues { it==1 }.keys
+    val hashes=wanted.mapTo(hashSetOf()) { it.digest }
+    val buckets=wanted.mapTo(hashSetOf()) { it.type to it.size }
     val candidates=other.filter { it.canDeleteOriginal && (it.type to it.file.size) in buckets }
-    val byDigest=candidates.mapNotNull { item ->
+    // Neither an old file number nor the same source can break a tie between
+    // duplicate originals. Only one-to-one matches can extend a selection.
+    val matches=candidates.mapNotNull { item ->
         active()
-        if(item.card==null && item.digest !in wanted) return@mapNotNull null
-        val hash=item.open().use { transfer(it,null,item.file.size) { active() } }
-        if(hash !in wanted || item.card==null && hash!=item.digest) null else hash to item
+        if(item.card==null && item.digest !in hashes) return@mapNotNull null
+        val target=deletionTarget(item,active)
+        val identity=target.identity ?: return@mapNotNull null
+        if(identity in wanted) identity to target else null
     }.groupBy({it.first},{it.second})
-    val selected=linkedMapOf<String,Pair<Item,String>>()
-    for(original in primary.items) {
-        val hash=keys.getValue(original.key)
-        val same=byDigest[hash].orEmpty().filter {
-            it.type==original.type && it.file.size==original.file.size &&
-                (original.record==null || it.record==null ||
-                    original.captureBytes()?.contentEquals(it.captureBytes())==true)
-        }
-        val copy=same.singleOrNull { it.file.key==original.file.key && it.source==original.source }
-            ?: same.singleOrNull { it.file.key==original.file.key } ?: same.singleOrNull() ?: continue
-        selected[copy.key]=copy to hash
-    }
+    val selected=wanted.mapNotNull { matches[it]?.singleOrNull() }
     val secondary=if(selected.isEmpty()) null else planDeletion(if(fromCamera) null else connected,
-        selected.values.map { it.first },releases,cameraItems,primary.rawOnly,expandPairs=false,checkActive=active).also {
-        check(it.digests==selected.mapValues { it.value.second }) { CHANGED }
+        selected.map { it.item },releases,cameraItems,primary.rawOnly,expandPairs=false,checkActive=active).also {
+        check(it.reviewed==selected.associateBy { target -> target.item.key }) { CHANGED }
+        primary.recheck(active)
     }
     return if(fromCamera) DeletionChoices(secondary,primary) else DeletionChoices(primary,secondary)
+}
+
+// Called only for a confirmed external deletion of the sole public original.
+// Refuse to retire a local original or any unexpected directory contents.
+internal fun Collection.retireMissingLink(item:Item) {
+    val metadata=privateReceipts(item)
+    check(item.payload()?.public!=null)
+    val dir=checkNotNull(item.local?.parentFile)
+    val retired=File(folder,".missing-"+java.util.UUID.randomUUID())
+    Files.move(dir.toPath(),retired.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    for(name in metadata.keys+listOf("original","shot.hmr")) File(retired,name).delete()
+    retired.delete()
 }

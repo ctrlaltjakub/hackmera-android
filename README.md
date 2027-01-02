@@ -27,6 +27,7 @@ Choose **System**, **Light** or **Dark** in **Settings → Appearance**. Explore
 | --- | --- |
 | Browse, import, share or back up your shots | [Camera and Gallery](#camera-and-gallery) |
 | View your imports in Google Photos or another gallery | [Phone gallery](#phone-gallery) |
+| Keep your library when you reinstall Hackmera | [Library setup and recovery](#keep-your-library-after-reinstalling) |
 | Create a look, develop a batch or share a film simulation | [Films](#film-simulations-and-backups) |
 | Shoot RAW + JPEG, use film simulations on the camera or change camera settings | [Optional camera software](#camera-software) |
 | Mirror the camera screen, take photos or record video from your phone | [USB remote](#remote-control) |
@@ -47,7 +48,7 @@ Development builds use a different signing key and need a matching development u
 
 - **Find a shot.** Filter by date, type, favourite, camera, filter or film simulation. Search by filename, pinch to resize the grid or drag the month handle to jump through the timeline.
 - **View it.** Play videos, swipe between photos, zoom, rotate or open **File details** to see exposure and recorded adjustments. A matched JPEG and RAW share a thumbnail.
-- **Transfer it.** Hold a thumbnail to select files. **Import** saves private phone copies. **Copy to camera** returns eligible originals to a writable card. Matched pairs travel together. **Share** sends the JPEG from a pair unless you select the RAW view.
+- **Transfer it.** Hold a thumbnail to select files. **Import** saves originals on your phone. **Copy to camera** returns eligible originals to a writable card. Matched pairs travel together. **Share** sends the JPEG from a pair unless you select the RAW view.
 
 ### Automatic sync
 
@@ -63,24 +64,29 @@ In **Settings → When connected**, choose what happens when you plug in the cam
 
 ### Phone gallery
 
-On Android 10 or later, Hackmera automatically shares imported JPEGs and videos with your phone gallery, including earlier imports. JPEGs, including developed photos, go to `Pictures/Hackmera`. Videos go to `Movies/Hackmera`. **RAW files stay in Hackmera** unless you export them yourself.
+On Android 10 or later, imported JPEGs and videos appear in your phone gallery automatically, including earlier imports. Hackmera and your gallery use **the same file**. JPEGs, including developed photos, live in `Pictures/Hackmera`. Videos live in `Movies/Hackmera`. Other gallery apps can read these files and may back them up online.
 
-Rotations, deletions and restores in Hackmera also update matching gallery copies. Delete a linked JPEG or video in your phone gallery and Hackmera moves its phone original to **Recently deleted** when the app sees the change. A paired RAW, the camera original and separate backups stay intact. Removing a photo only from a cloud album does not delete the file on your phone. Other gallery apps may back them up online. On Android 8 and 9, use **Save gallery copy** for individual files.
+**RAW files stay out of the phone gallery** unless you export them. [NSFW photos and videos](#sensitive-photos-and-videos) stay private by default. On Android 8 and 9, use **Save gallery copy** for individual files.
 
-- **A file won’t sync?** Open **Review sync issues** in Phone gallery to see the file, reason and recovery options. For a copy in Trash, restore it in your gallery and tap **Retry**, choose **Keep in Trash** or save a separate copy.
+- **A file won’t sync?** Open **Settings → Phone gallery → Review sync issues** to see the affected file and recovery options. If the file is in Trash, restore it in your phone gallery first.
 - **Looking for an import?** In Google Photos, open **Collections → On this device → Hackmera**. Hackmera uses capture times where available and the original file date otherwise. [Google Photos groups shots before 04:00 with the previous day](https://support.google.com/photos/answer/6128850?co=GENIE.Platform%3DAndroid&hl=en). Older backups may keep a different date. See **How to show photos in Google Photos** in Hackmera’s settings.
 
 ### Deleting photos and videos
 
-Choose **Phone only**, **Camera only** or **Both** when a shot exists in both places. The regular bin includes matched JPEG and RAW partners. Choose **Delete RAW only** to keep the JPEG and capture settings.
+Check the files listed under **Phone only**, **Camera only** or **Both**. If you select one half of a JPEG and RAW pair, its partner stays unless you tick **Also delete RAW** or **Also delete JPEG**. **Delete RAW only** always keeps the JPEG and its capture settings.
 
-**Card deletion is permanent.** Phone copies can be restored from **Gallery → Recently deleted** for 30 days. Saved backups stay intact.
+Hackmera checks the full original and its capture record before offering the other location. A filename alone cannot identify a copy. The current camera software gives a JPEG and RAW different contents and no shared shot ID. Hackmera uses the source, file number, recorded settings, file times and any previous RAW move record to group them. Conflicting or ambiguous files stay separate.
 
-### Sensitive photos
+- **In Hackmera**, you can restore phone files from **Gallery → Recently deleted** for 30 days. Deleting from the camera card is permanent.
+- **In your phone gallery**, restore a deleted file from that gallery’s Trash while it’s still there. **Permanently deleting the shared file removes the only working copy on this phone.** Hackmera can’t recover it from Recently deleted. A paired RAW, the camera original and separate backups stay intact.
 
-Tap the crossed-out eye or select photos and choose **NSFW**. Hackmera blurs marked thumbnails, covers the photo until you tap and excludes it from phone gallery sync by default. A mark covers a matched JPEG and RAW. Use **NSFW options → Sync privacy to camera** for changes made offline.
+### Sensitive photos and videos
 
-This is a display preference. **The files remain unencrypted and visible on the camera.** Backups and exported originals retain the full image. Check other copies and cloud backups separately.
+Tap the crossed-out eye in the viewer or select any mix of photos and videos and choose **NSFW**. Choose **Mark NSFW** or **Unmark NSFW**. A matched JPEG and RAW share a mark. For changes made offline, reconnect the camera and use **NSFW options → Sync privacy to camera** to send marks to matching files.
+
+Hackmera blurs marked thumbnails and waits for **Tap to reveal** before showing a photo or playing a video. Leaving the viewer covers it again. Unmark the file to use **Share**. To allow marked JPEGs and videos in other galleries, turn on **Show NSFW photos and videos in phone gallery** under **Settings → Phone gallery**.
+
+**The files remain unencrypted and visible on the camera.** When gallery sharing is off for NSFW files, marking a file hides the verified, unchanged version Hackmera shared. Check other copies and cloud backups separately.
 
 ## Film simulations and backups
 
@@ -98,11 +104,13 @@ Use **Photos and videos only** for media and capture records, or **Full card bac
 
 ### Keep your library after reinstalling
 
-1. Open **Settings → Saved library → Set up or restore**. Choose **Documents** on your phone or its **Hackmera** folder and allow access.
-2. Wait for **Up to date** before uninstalling. Hackmera keeps an additional copy of your imports, RAW files, saved backups, film simulations, stars, rotations and privacy marks in `Documents/Hackmera`. Later changes save automatically. This uses extra phone storage. The files are hidden from photo galleries but **unencrypted**.
-3. After reinstalling, tap **Set up or restore** and grant access to the same folder. Hackmera checks the saved files and restores the library. You’ll need to approve camera cards again. Android can also restrict access to gallery copies made before uninstalling. Check those copies before saving duplicates.
+1. Open **Settings → Saved library → Set up or restore**. Choose **Documents** on your phone or its **Hackmera** folder and allow access. If you already granted access, the upgrade runs automatically.
+2. Wait for **Up to date** before uninstalling. Hackmera uses `Documents/Hackmera` for RAW files, private media and saved backups. It also saves the information needed to restore film simulations, favourites, rotations, privacy marks and links to the files in your phone gallery. Until you allow access, private files stay in app storage and uninstalling removes them.
+3. After reinstalling, choose **Set up or restore** and grant access to the same `Documents/Hackmera` folder. If Hackmera asks for `Pictures/Hackmera` or `Movies/Hackmera`, open the requested folder and tap **Use this folder → Allow**. Approve camera cards again when you reconnect them.
 
-This folder tracks changes, including deletions. Keep independent backups elsewhere. Android removes private app data and **Recently deleted** on uninstall. Without a completed save, private files may be lost.
+Hackmera verifies each original before removing a duplicate it created. If a transfer stops, a file has changed or access is missing, older copies may remain. Unrelated files are left alone.
+
+**Keep an independent backup elsewhere.** The library tracks deletions and its files are unencrypted. Anyone with folder access can read them. Uninstalling clears private app data and **Recently deleted**.
 
 ## Camera software
 

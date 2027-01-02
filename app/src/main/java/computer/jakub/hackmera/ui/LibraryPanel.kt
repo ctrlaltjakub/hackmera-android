@@ -13,7 +13,6 @@ import computer.jakub.hackmera.MainActivity
     val host=LocalActivity.current as? MainActivity ?: return
     val library=hub.phoneLibrary
     if(intro && (library.dismissed || library.linked) && library.problem==null) return
-    var disconnect by remember { mutableStateOf(false) }
     Panel {
         Title(if(intro) "Keep your library" else "Saved library")
         val error=library.problem
@@ -29,29 +28,20 @@ import computer.jakub.hackmera.MainActivity
             }
             else -> {
                 Copy("Keep photos, videos, RAW files, film simulations and backups after uninstalling. If you’re reinstalling, open the same folder to restore them.")
-                Copy("Choose Documents or Documents/Hackmera on this phone. The extra copy is hidden from photo galleries but anyone with file access can read it.")
+                Copy("Choose Documents or Documents/Hackmera. Private files stay out of your gallery. Anyone with folder access can read them.")
             }
         }
         if(library.working) LinearProgressIndicator(modifier=Modifier.fillMaxWidth())
         if(!library.linked || error!=null) {
-            Action(if(library.linked) "Reconnect folder" else "Set up or restore",Mark.Save,
+            Action(library.needed?.let { "Open $it" } ?: if(library.linked) "Reconnect folder" else "Set up or restore",Mark.Save,
                 enabled=library.available,click=host::chooseLibrary)
             if(intro && !library.linked) QuietButton(onClick=library::dismiss,
                 modifier=Modifier.fillMaxWidth()) { Text("Not now") }
         }
         if(library.linked && !intro) {
-            Copy("Let saving finish before uninstalling. After reinstalling, open the same folder to recover your library.")
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                QuietButton(onClick=library::requestSave,enabled=library.available && !library.waiting,
-                    modifier=Modifier.weight(1f)) { Text("Save now") }
-                QuietButton(onClick={disconnect=true},enabled=library.available && !library.waiting,
-                    modifier=Modifier.weight(1f)) { Text("Stop saving") }
-            }
+            Copy("This folder holds your library. Keep it on your phone. After reinstalling, open it again to recover your files.")
+            QuietButton(onClick=library::requestSave,enabled=library.available && !library.waiting,
+                modifier=Modifier.fillMaxWidth()) { Text("Save now") }
         }
     }
-    if(disconnect) AlertDialog(onDismissRequest={disconnect=false},
-        title={Title("Stop saving your library?")},
-        text={Copy("Your last save stays in Documents/Hackmera. If you resume saving on this installation, any changes you made, including deletions, will sync to the folder.")},
-        confirmButton={Button(onClick={disconnect=false;library.stopSaving()},enabled=library.available && !library.waiting) { Text("Stop saving") }},
-        dismissButton={TextButton(onClick={disconnect=false}) { Text("Cancel") }})
 }

@@ -49,7 +49,7 @@ internal class Sharing(private val context:Context) {
                 item.card?.let { privacy.imported(it,digest) }
                 val key="original:$digest"
                 check(privacy.markedFrame(key)==false && privacy.marked(item,key)==false) {
-                    "Remove private photos from your selection before sharing."
+                    "Remove private files from your selection before sharing."
                 }
                 val angle=turns(key)
                 if(angle!=0 && item.type==MediaType.PHOTO) writeOrientation(target,angle)

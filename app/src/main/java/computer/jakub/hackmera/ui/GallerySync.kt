@@ -40,7 +40,8 @@ import java.time.format.FormatStyle
                 SyncFile(hub,selected.item)
                 Copy(if(selected.inTrash) "The old copy will stay in Trash. Future changes will sync to the new copy."
                     else "Hackmera will leave the existing gallery copy untouched. Future changes will sync to the new copy.")
-                if(hub.isNsfw(selected.item)==true) Copy("This photo is marked NSFW.")
+                if(hub.isNsfw(selected.item)==true)
+                    Copy(if(selected.item.type==MediaType.VIDEO)"This video is marked NSFW." else "This photo is marked NSFW.")
                 Copy("Other apps may see the new copy and back it up online.")
             }},
             confirmButton={Button(enabled=ready && hub.canPublish(selected.item),onClick={
@@ -81,7 +82,7 @@ import java.time.format.FormatStyle
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment=Alignment.Center) {
-            // Permission to share marked photos never grants permission to show a preview here.
+            // Permission to share marked files never grants permission to show a preview here.
             if(hub.isNsfw(item)!=false) Glyph(Mark.Hidden,"Preview hidden")
             else {
                 val bitmap=image(item,true,viewModel<PhoneThumbnails>().previews)?.bitmap

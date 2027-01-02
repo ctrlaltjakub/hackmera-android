@@ -25,6 +25,21 @@ import computer.jakub.hackmera.camera.MediaType
 import computer.jakub.hackmera.media.Item
 import computer.jakub.hackmera.media.galleryMime
 
+// Unlike JPEG and RAW previews, movie posters do not verify the whole file.
+// Reuse the comparison with the phone library, or request it only for visible
+// clips that could be private. A failed check must leave playback covered.
+@Composable internal fun Hub.videoPrivacyKey(item:Item,check:ImportCheck?):String? {
+    if(item.digest.isNotEmpty()) return item.digest
+    check?.hash?.takeIf { it.isNotEmpty() }?.let { return it }
+    if(isNsfw(item)!=null) return null
+    if(item.card==null || item.card!==card) return ""
+    val hash=remember(item.key,item.card,phone) { mutableStateOf<String?>(null) }
+    LaunchedEffect(hash) {
+        checkCopies(listOf(item)) { _,verified,_ -> hash.value=verified }
+    }
+    return hash.value
+}
+
 /** Shrink before drawing. The full photo never appears in the masked cell,
  * including on Android versions without GPU blur or during a transition. */
 @Composable internal fun MaskedThumbnail(photo:Bitmap?) {
@@ -41,31 +56,29 @@ import computer.jakub.hackmera.media.galleryMime
 
 @Composable internal fun GalleryPrivacySettings(hub:Hub) {
     var confirm by remember { mutableStateOf(false) }
-    Choice("Show photos marked as NSFW in phone gallery",
-        if(hub.nsfwGallery) "Thumbnails stay blurred in Hackmera. Other apps can see these photos."
-        else "Keep these photos out of your phone gallery.",
+    Choice("Show NSFW photos and videos in phone gallery",
+        if(hub.nsfwGallery) "Thumbnails stay blurred in Hackmera. Other apps can see these files."
+        else "Keep marked photos and videos out of your phone gallery.",
         hub.nsfwGallery,hub.busy==null) { allow ->
         if(allow) confirm=true else hub.allowNsfwGallery(false)
     }
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Title("Show photos marked as NSFW?")},
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Title("Show NSFW photos and videos?")},
         text={Column(Modifier.verticalScroll(rememberScrollState())) {
-            Copy("Other apps may see these photos and back them up to the cloud.")
-            if(hub.galleryPublic) Copy("This includes existing JPEGs marked as NSFW. Turning this off removes verified, unchanged copies from your phone gallery. Cloud backups may remain.")
+            Copy("Other apps may see these files and back them up to the cloud.")
+            if(hub.galleryPublic) Copy("This includes existing JPEGs and videos marked as NSFW. Turning this off removes verified, unchanged copies from your phone gallery. Cloud backups may remain.")
         }},confirmButton={Button(onClick={hub.allowNsfwGallery(true);confirm=false}) { Text("Allow sharing") }},
         dismissButton={TextButton(onClick={confirm=false}) {Text("Cancel")}})
 }
 
-@Composable internal fun GalleryPrivacyButton(hub:Hub,items:List<Item>,enabled:Boolean,rotationKey:String?,
+@Composable internal fun GalleryPrivacyButton(hub:Hub,items:List<Item>,enabled:Boolean,known:Boolean?,
                                                bulk:Boolean=false,compact:Boolean=false,finished:()->Unit={}) {
-    val photos=remember(items) { items.filter { it.type!=MediaType.VIDEO } }
-    if(bulk && photos.isEmpty())return
-    val known=photos.firstOrNull()?.let {hub.isNsfw(it,rotationKey)}
-    val editable=enabled && photos.isNotEmpty() && photos.all {
-        it.card==null || it.card===hub.card && hub.canWriteCard && hub.pendingCheck==null
+    if(items.isEmpty()) return
+    val editable=enabled && items.all {
+        it.file.size>0 && (it.card==null || it.card===hub.card && hub.canWriteCard && hub.pendingCheck==null)
     }
-    var open by remember(photos.map { it.key }) { mutableStateOf(false) }
+    var open by remember(items.map { it.key }) { mutableStateOf(false) }
     var choose by remember { mutableStateOf<Boolean?>(null) }
-    val target=hub.card?.takeIf { hub.canWriteCard && hub.pendingCheck==null && photos.all { it.card==null } }
+    val target=hub.card?.takeIf { hub.canWriteCard && hub.pendingCheck==null && items.all { it.card==null } }
     var reviewed by remember { mutableStateOf<Card?>(null,referentialEqualityPolicy()) }
     val label=when {
         bulk -> "NSFW"
@@ -97,19 +110,19 @@ import computer.jakub.hackmera.media.galleryMime
     }
     val mark=choose
     val title=when(mark) {
-        null -> if(bulk) "Photos marked as NSFW" else "NSFW options"
+        null -> "NSFW options"
         true -> "Mark as NSFW?"
         false -> "Remove NSFW mark?"
     }
     AlertDialog(onDismissRequest={open=false},title={Title(title)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(bulk) Copy(if(photos.size==1)"1 photo file" else "${photos.size} photo files")
-            if(photos.size!=items.size) Copy("Videos are skipped.")
-            if(mark!=null && !bulk && photos.size>1) Copy("Applies to the JPEG and RAW together.")
+            if(bulk) Copy(if(items.size==1)"1 file" else "${items.size} files")
+            if(mark!=null && !bulk && items.size>1) Copy("Applies to the JPEG and RAW together.")
             if(mark==null) {
-                val marked=if(target!=null) photos.filter { hub.isNsfw(it)==true } else emptyList()
+                val marked=if(target!=null) items.filter { hub.isNsfw(it)==true } else emptyList()
                 if(target!=null && marked.isNotEmpty()) {
-                    Copy("Save NSFW marks on matching camera files, including the JPEG left after a RAW move. No photos are copied.")
+                    Copy("Save NSFW marks on matching camera files. No originals are copied.")
+                    if(marked.any { it.type==MediaType.RAW }) Copy("Includes the matching JPEG left after a RAW move.")
                     Action("Sync privacy to camera",Mark.Hidden) {
                         open=false
                         hub.syncPrivacyToCamera(target,marked,finished)
@@ -118,24 +131,25 @@ import computer.jakub.hackmera.media.galleryMime
                 if(bulk) Action("Mark NSFW",Mark.Hidden) { choose=true }
                 QuietButton(onClick={choose=false},modifier=Modifier.fillMaxWidth()) {Text("Unmark NSFW")}
             } else {
-                if(target!=null) Copy("This also applies to matching photos on the connected camera.")
-                else if(photos.any { it.card!=null }) Copy("This applies to matching photos on the camera and in Hackmera on your phone.")
+                if(target!=null) Copy("This also applies to matching files on the connected camera.")
+                else if(items.any { it.card!=null }) Copy("This applies to matching files on the camera and in Hackmera on your phone.")
                 if(mark) {
-                    Copy("Blur in Hackmera, including verified partners separated by a RAW move. Photos stay visible on the camera.")
-                    if(hub.nsfwGallery) Copy("You allow photos marked as NSFW in your phone gallery. Shared copies stay visible.")
+                    Copy("Hackmera blurs thumbnails and hides each file until you tap to reveal it. Originals stay visible on the camera.")
+                    if(items.any { it.type!=MediaType.VIDEO }) Copy("This includes verified pairs separated by a RAW move.")
+                    if(hub.nsfwGallery) Copy("You allow NSFW photos and videos in your phone gallery. Shared copies stay visible.")
                     else if(Build.VERSION.SDK_INT>=29)
                         Copy("Remove unchanged copies Hackmera shared to the phone gallery. Other copies and cloud backups may remain.")
                     else Copy("Check previously saved copies and cloud backups separately.")
                 } else Copy("Thumbnails become visible. Gallery sharing will follow your settings.")
-                if(photos.all { it.card==null } && target==null)
+                if(items.all { it.card==null } && target==null)
                     Copy(if(mark) "When you reconnect, tap the NSFW icon and choose Sync privacy to camera."
-                        else "To remove the mark from both copies, reconnect the camera and unmark the photo there.")
+                        else "To remove the mark from both copies, reconnect the camera and unmark the file there.")
             }
         }
     },confirmButton={
         if(mark!=null) Button(onClick={
             open=false
-            hub.setNsfw(photos,mark,finished)
+            hub.setNsfw(items,mark,finished)
         }) { Text(if(mark) "Mark NSFW" else "Unmark NSFW") }
     },dismissButton={TextButton(onClick={open=false}){Text("Cancel")}})
 }

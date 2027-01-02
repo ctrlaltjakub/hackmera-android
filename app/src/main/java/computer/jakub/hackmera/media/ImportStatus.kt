@@ -37,7 +37,6 @@ internal class ImportStatus {
         val paths=items.mapTo(hashSetOf()) { it.file.key }
         val remaining=cardItems.filter { it.type to it.file.size in wanted }
             .sortedByDescending { it.file.key in paths }
-        val byDigest=items.groupBy { it.digest }
         val counts=remaining.groupingBy { it.type to it.file.size }.eachCount().toMutableMap()
         val unresolved=mutableSetOf<String>()
         val failed=mutableSetOf<Pair<MediaType,Long>>()
@@ -51,8 +50,8 @@ internal class ImportStatus {
             if(m==null) failed.add(bucket)
             else if(m.phone!=null) {
                 linked(item,m.phone)
-                for(local in byDigest[m.hash].orEmpty()) if(local.type==item.type &&
-                    local.file.size==item.file.size && unresolved.remove(local.key)) found(local,m.hash,true)
+                // Only this particular phone file was verified.
+                if(unresolved.remove(m.phone.key)) found(m.phone,m.hash,true)
             }
             counts[bucket]=counts.getValue(bucket)-1
             if(counts[bucket]==0 && bucket !in failed)
@@ -84,9 +83,14 @@ internal class ImportStatus {
                         guard()
                         val hash=item.open().use { transfer(it,null,item.file.size) { guard() } }
                         val record=item.captureBytes()?.takeIf { Capture.fromRecord(it,item.file.size)!=null }
-                        val local=known[hash].orEmpty().filter { it.type==item.type && it.file.size==item.file.size }
-                            .sortedByDescending { it.file.key==item.file.key }
-                            .firstOrNull { it.open().use { input -> transfer(input,null,item.file.size) { guard() } }==hash }
+                        val candidates=known[hash].orEmpty().filter { it.type==item.type && it.file.size==item.file.size }
+                        val local=candidates.sortedWith(compareByDescending<Item> { it.file.key==item.file.key }
+                            .thenByDescending { it.source==item.source }).firstOrNull { other ->
+                            val settings=other.captureBytes()
+                            if(other.recordDigest.isNotEmpty() && settings==null ||
+                                record!=null && settings!=null && !record.contentEquals(settings)) false
+                            else other.open().use { input -> transfer(input,null,item.file.size) { guard() } }==hash
+                        }
                         Match(hash,local,local!=null && (record==null || record.contentEquals(local.captureBytes())))
                     } catch(e:CancellationException) { throw e }
                     catch(_:Exception) { null }

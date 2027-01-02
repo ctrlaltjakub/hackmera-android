@@ -1,4 +1,4 @@
-# Android preview 0.1.0-alpha17
+# Android preview 0.1.0-alpha18
 
 **You can try the gallery and film simulation editor without installing anything on the camera.** Android 8 or later is required. USB camera access needs a phone with USB host support, a data cable and permission to use the drive.
 
@@ -6,13 +6,22 @@ This Android preview includes the experimental 0.3.14-dev card extension. Updati
 
 **First installation or restoration can leave the camera unable to start.** The only intended hardware is SP140A with display ID 0x9109. A first installation can only verify these components after the internal rewrite. Even a camera with the intended components can fail. The [physical tests](COVERAGE.md#hybrid-program-preparation) include a supervised return to Kodak v008 and a successful Hackmera reinstall on the same previously modified camera. We have no first installation result for an untouched factory camera. A successful copy cannot prove startup or guarantee that a computer or card will be able to recover the camera.
 
-## New in alpha17
+## New in alpha18
+
+Android version code 19. No camera update is needed.
+
+- **One working file per original.** On Android 10 or later, Hackmera and your phone gallery use the same JPEGs and videos. Hackmera verifies each original before removing a duplicate it created. Edited or unverified copies stay in place.
+- **Restore after reinstalling.** If you already allowed access to `Documents/Hackmera`, the upgrade is automatic. Otherwise [set up your library](../README.md#keep-your-library-after-reinstalling) to keep private files after uninstalling. After reinstalling, allow access to the same folder and, if asked, to `Pictures/Hackmera` and `Movies/Hackmera`.
+- **Permanent deletion in your phone gallery removes the shared file.** Restore it from that gallery’s Trash while it’s there. Phone files deleted inside Hackmera still go to **Recently deleted** for 30 days.
+- **[Mark or unmark videos as NSFW](../README.md#sensitive-photos-and-videos)** individually or alongside photos. Marked videos wait for a tap before playback and stay out of your phone gallery by default.
+- **Simpler deletion.** Check the files under each location. A paired RAW or JPEG now needs a separate tick. Hackmera rechecks a matching phone copy before removing the camera file.
+
+## Earlier additions in alpha17
 
 Android version code 18. No camera update is needed.
 
 - On Android 10 or later, JPEGs and videos, including earlier imports, now appear in your phone gallery automatically. **Other apps may back them up online.** RAW files stay private. You decide whether to include photos marked as NSFW.
-- A deletion in the phone gallery moves the matching phone JPEG or video to Recently deleted in Hackmera. The camera, paired RAW and separate backups stay untouched.
-- Choose **Set up or restore** to keep an extra copy of your library in Documents/Hackmera. After reinstalling, allow access to the same folder to restore it.
+- Alpha17 kept a private copy of each shared file and moved that copy to Recently deleted after a phone gallery deletion. **Set up or restore** saved an additional copy in Documents/Hackmera. Alpha18 changes how these files are stored and recovered.
 - Android can open the detected camera card for approval. Hackmera remembers each authorized card. Use **Forget my Charmera** in Developer settings to repeat setup for one card.
 - Remaining shots now show JPEG or JPEG + RAW. Automatic RAW transfer uses the JPEG estimate.
 
@@ -95,7 +104,7 @@ Early alpha versions below refer to development builds. They may not have corres
 ## Earlier additions in alpha05
 
 - **Gallery** can filter by year, month, day or inclusive date range. In landscape, details and controls move beside the photo when space allows. Tap to expand the photo.
-- **Sensitive photos** can be [marked NSFW](../README.md#sensitive-photos) individually or in groups. Hackmera hides marked JPEG and RAW photos until you tap to reveal them. Videos are skipped. Phone gallery sharing is blocked by default. On Android 10 or later, confirming the mark with sharing blocked can also remove verified, unchanged copies Hackmera previously shared. Check cloud backups and other copies separately. Camera originals remain visible and unencrypted.
+- Alpha05 introduced [NSFW marks](../README.md#sensitive-photos-and-videos) for JPEG and RAW photos, individually or in groups. Hackmera hides marked photos until you tap to reveal them. Phone gallery sharing is blocked by default. Camera originals remain visible and unencrypted.
 - In **Simulations**, a coloured film icon shows the first letter as you type a name. You can draw an icon before saving and delete individual phone copies from the library. On camera rows, the bin opens a review before removing a copy. Landscape gives the photo or drawing more space.
 - **Settings → Appearance** offers System, Light and Dark. The book in **Camera** opens an illustrated guide to camera controls.
 
@@ -107,9 +116,9 @@ The [Remote connection guide](../README.md#remote-control) waits for file transf
 
 ## Trying the app
 
-1. If you have the signed `Hackmera-0.1.0-alpha17.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
+1. If you have the signed `Hackmera-0.1.0-alpha18.apk` and its matching `SHA256SUMS`, verify them as described below before installing the APK on the **phone**. Keep the APK and source archives off the camera card.
 2. Open the app and explore the editor. Plug in a camera to try the gallery. Grant USB access and choose the camera drive if prompted.
-3. For testing, keep a separate copy of the media. Export anything important from private app storage before changing app builds. The release signature differs from a local debug build. Android will reject an in-place replacement signed with a different key. Uninstalling or clearing app storage deletes private copies, transfer receipts and saved settings. Finish pending transfers first.
+3. Keep a separate backup of important files. Finish transfers and check that your saved library is **Up to date** before changing app builds. The release signature differs from a local debug build. Android will reject an in-place replacement signed with a different key. Uninstalling or clearing app storage removes internal files, settings and Recently deleted.
 
 ## Verify the APK
 
@@ -117,7 +126,7 @@ From the same directory as the APK and its checksum file, run the following comm
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS
-"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha17.apk
+"$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs Hackmera-0.1.0-alpha18.apk
 ```
 
 A valid signature alone does not identify the publisher. Compare the printed SHA-256 certificate fingerprint with the expected release fingerprint below.
@@ -139,7 +148,7 @@ The resulting `app/build/outputs/apk/release/app-release-unsigned.apk` needs a l
 For an independent check, use a sibling [hackmera-firmware](https://github.com/ctrlaltjakub/hackmera-firmware) checkout matching 0.3.14-dev. Follow **Verify the three Android package assets** in its `hybrid/README.md`. Run this from the matching Android source tree on Linux, using the signed APK.
 
 ```sh
-python3 tools/check-package.py Hackmera-0.1.0-alpha17.apk ../hackmera-firmware \
+python3 tools/check-package.py Hackmera-0.1.0-alpha18.apk ../hackmera-firmware \
   --build-tools "$ANDROID_HOME/build-tools/36.1.0" --signed
 ```
 

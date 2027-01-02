@@ -26,7 +26,7 @@ import java.util.Locale
 
 private const val ALPHA10_CAMERA="DCIM/Camera/"
 internal val Item.rollEligible get()=local!=null && type!=MediaType.RAW && galleryMime!=null
-private fun Item.galleryDirectory()=if(type==MediaType.VIDEO) "Movies/Hackmera/" else "Pictures/Hackmera/"
+internal fun Item.galleryDirectory()=if(type==MediaType.VIDEO) "Movies/Hackmera/" else "Pictures/Hackmera/"
 
 // Charmera puts a colon between date and time. Hackmera can read this,
 // but other apps may fall back to the date the photo was imported.
@@ -101,7 +101,7 @@ internal class GalleryCopy(private val source:File,private val size:Long,private
     }
 
     fun write(output:OutputStream) {
-        if(source.inputStream().use { transfer(it,output,size) }!=digest) throw GalleryException(GalleryIssue.READ)
+        if(source.openPayload(size).use { transfer(it,output,size) }!=digest) throw GalleryException(GalleryIssue.READ)
     }
 
     private fun matches(input:InputStream):Boolean = transfer(input,null,size)==digest
@@ -208,7 +208,7 @@ internal fun Item.restoredInGallery(context:Context):Boolean {
 internal fun expose(context:Context,item:Item,turns:Int,roll:Boolean=false,separate:Boolean=false,allowed:()->Boolean):Uri {
     require(item.rollEligible) { "RAW files stay in Hackmera. Use Save original to export one." }
     check(Build.VERSION.SDK_INT>=29) { "Use Save gallery copy on Android 8 or 9." }
-    val blocked="This photo stays private. Review the NSFW option in Settings."
+    val blocked="This file stays private. Review the NSFW option in Settings."
     check(allowed()) { blocked }
     val video=item.type==MediaType.VIDEO
     val type=checkNotNull(item.galleryMime) { "This RAW format stays private. Use Save original to export it." }
@@ -402,4 +402,8 @@ internal fun Item.hasSharedReceipt():Boolean {
     val directory=local?.parentFile ?: return false
     return File(directory,"public").isFile || type==MediaType.PHOTO &&
         (1..3).any { File(directory,"public-$it").isFile }
+}
+
+internal fun Item.sharedLink():String?=local?.parentFile?.let { dir ->
+    galleryReceipts(dir).singleOrNull { it.isFile }?.galleryUri(type==MediaType.VIDEO)?.toString()
 }

@@ -31,7 +31,7 @@ private fun File.readCapture():ByteArray? {
     return inputStream().use { it.prefix(101) }.takeIf { it.size==100 }
 }
 
-/** A phone copy retains exact original bytes, camera path and timestamp. Gallery exports are separate. */
+/** A phone copy retains exact original bytes, camera path and timestamp. Public originals are read through a verified, reversible metadata patch. */
 data class Item(val file: Entry, val card: Card?=null, val local: File?=null,
                 val record: Entry?=null, val source: String="", val digest: String="",
                 internal val recordDigest:String="") {
@@ -42,7 +42,7 @@ data class Item(val file: Entry, val card: Card?=null, val local: File?=null,
     val group=source+"|"+(if(isInternal)"internal" else if(type==MediaType.VIDEO)"movie" else "picture")+"|"+file.base
     internal val listingKey=source+"|"+file.key+"|"+file.size+"|"+file.modified
     val rotationKey=if(digest.isEmpty()) listingKey else "original:$digest"
-    fun open(): InputStream = if(local!=null) local.inputStream() else requireNotNull(card).drive.open(file)
+    fun open(): InputStream = if(local!=null) local.openPayload(file.size) else requireNotNull(card).drive.open(file)
     internal fun captureBytes(): ByteArray? {
         val path=file.capturePath ?: return null
         return when {
@@ -102,8 +102,9 @@ class Collection(internal val folder: File) {
         val path=j.getString("path")
         path.split('/').forEach { it.checkedName() }
         val data=File(dir,"original")
-        require(data.isFile && data.length()==j.getLong("size"))
-        val file=Entry(path,dir.name,data.length(),j.getLong("modified"))
+        val size=j.getLong("size")
+        require(data.isFile && (data.length()==size || PhonePayload.read(data,size)?.digest==j.getString("digest")))
+        val file=Entry(path,dir.name,size,j.getLong("modified"))
         val owner=file.capturePath
         val sidecar=File(dir,"shot.hmr")
         val pin=when {
@@ -288,12 +289,12 @@ class Collection(internal val folder: File) {
         // Verify the private original again, including bytes after the point
         // where the transfer was canceled. Never buffer a movie in memory.
         fun verifiedPrefix(length:Long):String {
-            check(length in 1..size && source.length()==size)
+            check(length in 1..size)
             val prefix=MessageDigest.getInstance("SHA-256")
             val full=MessageDigest.getInstance("SHA-256")
             val block=ByteArray(128*1024)
             var seen=0L
-            source.inputStream().use { input ->
+            source.openPayload(size).use { input ->
                 while(true) {
                     val n=input.read(block)
                     if(n<0) break
@@ -378,7 +379,7 @@ class Collection(internal val folder: File) {
             checkActive()
             verify()
             check(drive.readPrivacy(entry)==hash) {
-                "Another photo uses this privacy marker. No marker was replaced."
+                "Another file uses this privacy marker. No marker was replaced."
             }
             if(marked) return false
             // Unmark only our exact companion, never an image or HMR record.
@@ -408,7 +409,7 @@ class Collection(internal val folder: File) {
             }
             try {
                 drive.writeNew(temp) { out ->
-                    val actual=part.source.inputStream().use { input ->
+                    val actual=part.source.openPayload(part.size).use { input ->
                         transfer(input,out,part.size) { written+=it;checkpoint() }
                     }
                     check(actual==part.hash) { "The phone copy changed." }
@@ -445,7 +446,7 @@ class Collection(internal val folder: File) {
     internal fun changePrivacy(items:List<Item>,card:Card?,marked:Boolean,releases:ReleaseIndex,
                                onMarked:(Set<String>)->Unit={},checkActive:()->Unit={}):Int {
         require(items.isNotEmpty() && items.all { (it.card==null || it.card===card) &&
-            it.type!=MediaType.VIDEO && it.file.size>0 })
+            it.file.size>0 })
         val batch=card?.let { ReturnBatch(it,releases) }
         batch?.verify()
         val hashes=privacyHashes(items,checkActive)
@@ -466,14 +467,14 @@ class Collection(internal val folder: File) {
      * transfers, unmarks or withdrawals of shared copies are authorized. */
     internal fun syncPrivacy(items:List<Item>,card:Card,releases:ReleaseIndex,checkActive:()->Unit={}):Int {
         require(card.writable && items.isNotEmpty() && items.all {
-            it.card==null && it.local!=null && it.type!=MediaType.VIDEO && it.file.size>0 && it.digest.isNotEmpty()
+            it.card==null && it.local!=null && it.file.size>0 && it.digest.isNotEmpty()
         })
         checkActive()
         val batch=ReturnBatch(card,releases)
         batch.verify()
         val hashes=privacyHashes(items,checkActive)
         val marked=privacy.load()
-        check(marked.containsAll(hashes.keys)) { "Privacy changed. Review the selected photos again." }
+        check(marked.containsAll(hashes.keys)) { "Privacy changed. Review the selected files again." }
         val protection=privacy.includingMovedPartners(hashes.keys).intersect(marked)
         return writePrivacy(card,batch,hashes,protection,true,checkActive)
     }
@@ -483,7 +484,7 @@ class Collection(internal val folder: File) {
             checkActive()
             item.card?.let { check(it.index[item.file.key]==item.file) }
             val digest=item.open().use { transfer(it,null,item.file.size) { checkActive() } }
-            check(item.digest.isEmpty() || item.digest==digest) { "A photo changed. Reopen Gallery." }
+            check(item.digest.isEmpty() || item.digest==digest) { "A file changed. Reopen Gallery." }
             digest to item
         }
     }
@@ -584,7 +585,7 @@ class Collection(internal val folder: File) {
             require(item.local!=null && item.canReturnToCard) {
                 "Only original camera files with their original numbering can go back."
             }
-            require(item.local.inputStream().use { transfer(it,null,item.file.size) { checkActive() } }==item.digest)
+            require(item.open().use { transfer(it,null,item.file.size) { checkActive() } }==item.digest)
             parts.add(Part(item.file.path,item.local,item.file.size,item.digest))
             item.checkStoredRecord()
             if(item.recordDigest.isNotEmpty()) {

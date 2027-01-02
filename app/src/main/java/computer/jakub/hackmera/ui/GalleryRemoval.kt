@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -12,42 +13,50 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import computer.jakub.hackmera.media.Item
-import computer.jakub.hackmera.media.LEGACY_RAW_LENGTH
+import computer.jakub.hackmera.camera.Entry
+import computer.jakub.hackmera.camera.MediaType
+import computer.jakub.hackmera.camera.type
 import computer.jakub.hackmera.media.MediaDeletion
 
-internal data class RemovalSummary(
-    val names:List<String>,val bytes:Long,val inferred:Boolean,val paired:Boolean,
-    val contents:List<String> = emptyList()
-) {
-    val count get()=if(names.size==1) "1 file" else "${names.size} files"
+internal data class RemovalSummary(val files:List<Entry>,val contents:List<String> = emptyList()) {
+    val names=files.map { it.name }
+    private val counts=files.groupingBy { checkNotNull(it.type) }.eachCount()
+    val includesGalleryMedia=MediaType.PHOTO in counts || MediaType.VIDEO in counts
+    val description=MediaType.entries.mapNotNull { type ->
+        val n=counts[type] ?: return@mapNotNull null
+        when(type) {
+            MediaType.PHOTO -> if(n==1) "1 JPEG" else "$n JPEGs"
+            MediaType.RAW -> "$n RAW"
+            MediaType.VIDEO -> if(n==1) "1 video" else "$n videos"
+        }
+    }.joinToString(" · ")
 }
 
-internal fun MediaDeletion.summary(pairs:Map<String,Item>):RemovalSummary {
+internal fun MediaDeletion.summary():RemovalSummary {
     val hashes=digests
-    return RemovalSummary(items.map { it.file.name },bytes,
-        hasInferredPairs || items.any { it.file.size==LEGACY_RAW_LENGTH && it.key in pairs },
-        items.any { it.key in pairs },items.map { hashes.getValue(it.key) })
+    return RemovalSummary(items.map { it.file },items.map { hashes.getValue(it.key) })
 }
 
 private enum class Location(val label:String) {
     PHONE("Phone only"), CAMERA("Camera only"), BOTH("Both")
 }
 
-@Composable private fun Files(summary:RemovalSummary,place:String="") {
-    Text("$place${summary.count} · ${sizeLabel(summary.bytes)}",fontWeight=FontWeight.Bold)
-    Copy(summary.names.take(4).joinToString("\n")+
-        if(summary.names.size>4)"\n+ ${summary.names.size-4} more" else "")
+@Composable private fun Files(summary:RemovalSummary) {
+    Text(summary.description,style=MaterialTheme.typography.bodyMedium)
+    if(summary.names.size<=3) Text(summary.names.joinToString(" · "),
+        style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** When more than one device holds a verified copy, never preselect a
  * location. RAW-only plans and partially matched selections stay independent. */
 @Composable internal fun GalleryRemovalDialog(
     phone:RemovalSummary?,camera:RemovalSummary?,rawOnly:Boolean,enabled:Boolean,
-    canRemoveOnCard:Boolean,dismiss:()->Unit,syncGallery:Boolean=false,remove:(Boolean,Boolean)->Unit
+    canRemoveOnCard:Boolean,dismiss:()->Unit,syncGallery:Boolean=false,
+    companionLabel:String?=null,include:Boolean=false,changeInclude:(Boolean)->Unit={},
+    remove:(Boolean,Boolean)->Unit
 ) {
     val choice=phone!=null && camera!=null
-    var location by remember(phone,camera) {
+    var location by remember(phone!=null,camera!=null,rawOnly) {
         mutableStateOf(when {
             choice -> null
             camera!=null -> Location.CAMERA
@@ -63,39 +72,44 @@ private enum class Location(val label:String) {
         else -> "Delete from Hackmera?"
     }
     AlertDialog(onDismissRequest=dismiss,title={Title(title)},text={
-        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             if(phone!=null && camera!=null) {
-                if(phone.names==camera.names && phone.bytes==camera.bytes && phone.contents==camera.contents) {
-                    Files(phone,"On each device · ")
-                } else {
-                    Files(phone,"Phone · ")
-                    Files(camera,"Camera · ")
-                    Copy("These lists differ. Check which originals will be removed on each device.")
-                }
-            } else Files(phone ?: checkNotNull(camera))
-            if(rawOnly) Copy("Your JPEG photos stay in place.")
-            else if(phone?.inferred==true || camera?.inferred==true)
-                Copy("Older shots have no shared photo ID. Hackmera paired JPEG and RAW by file number and camera settings. A reused number can link different shots. Check both files before deleting.")
-            else if(phone?.paired==true || camera?.paired==true) Copy("Includes the JPEG and RAW where both are listed.")
-            if(choice) {
+                val sameNames=phone.names==camera.names
+                val same=phone===camera || sameNames && phone.contents.isNotEmpty() && phone.contents==camera.contents
+                if(same) Files(phone)
+                else if(sameNames) Copy("Same names, different files.")
                 Column(Modifier.selectableGroup()) {
                     for(option in Location.entries) {
                         val allowed=option==Location.PHONE || canRemoveOnCard
-                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(
+                        Row(Modifier.fillMaxWidth().selectable(
                             selected=location==option,enabled=allowed,role=Role.RadioButton,
                             onClick={ location=option }
-                        ),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        ).heightIn(min=48.dp).padding(vertical=6.dp),
+                            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             RadioButton(selected=location==option,enabled=allowed,onClick=null)
-                            Text(option.label)
+                            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                Text(option.label,fontWeight=FontWeight.SemiBold)
+                                if(!same && option==Location.PHONE) Files(phone)
+                                if(!same && option==Location.CAMERA) Files(camera)
+                            }
                         }
                     }
                 }
+            } else Files(phone ?: checkNotNull(camera))
+            if(companionLabel!=null) {
+                Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                    .toggleable(value=include,enabled=enabled,role=Role.Checkbox,onValueChange=changeInclude),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Checkbox(checked=include,onCheckedChange=null,enabled=enabled)
+                    Text(companionLabel)
+                }
             }
-            if(removeCamera) Copy(if(removePhone) "Camera files are permanently deleted."
-                else "Camera files are permanently deleted. Phone copies stay intact.")
-            if(removePhone) Copy("Private copies move to Recently deleted for 30 days. "+
-                if(syncGallery && !rawOnly) "Hackmera also removes its unchanged synced copies from the phone gallery."
-                else "Shared copies stay intact.")
+            if(rawOnly) Copy("Your JPEG photos stay in place.")
+            if(removeCamera) Text("Camera deletion is permanent.",fontWeight=FontWeight.SemiBold,
+                color=MaterialTheme.colorScheme.error)
+            if(removePhone) Copy(if(syncGallery && phone?.includesGalleryMedia==true)
+                "Also removes linked phone gallery files. Restore in Hackmera for 30 days."
+                else "Phone files go to Recently deleted for 30 days.")
         }
     },confirmButton={
         Button(enabled=enabled && location!=null && (!removeCamera || canRemoveOnCard),

@@ -330,12 +330,14 @@ class LegacyChecks(private val releases: ReleaseIndex, private val storage: File
     }
 
     private fun verifyPackage(dest:File,proof:Map<String,ByteArray>) {
-        ZipFile(dest).use { z ->
-            check(z.size()==proof.size)
-            for((name,expected) in proof) {
-                val entry=requireNotNull(z.getEntry(name))
-                check(entry.size==expected.size.toLong() &&
-                    z.getInputStream(entry).use { it.prefix(expected.size+1) }.contentEquals(expected))
+        computer.jakub.hackmera.media.PhonePayload.zip(dest) { source ->
+            ZipFile(source).use { z ->
+                check(z.size()==proof.size)
+                for((name,expected) in proof) {
+                    val entry=requireNotNull(z.getEntry(name))
+                    check(entry.size==expected.size.toLong() &&
+                        z.getInputStream(entry).use { it.prefix(expected.size+1) }.contentEquals(expected))
+                }
             }
         }
     }

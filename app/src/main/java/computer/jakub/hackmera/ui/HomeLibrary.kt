@@ -70,7 +70,7 @@ import kotlinx.coroutines.*
                     Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { gallery(item.key) },contentAlignment=Alignment.Center) {
-                        if(hidden) Glyph(Mark.Hidden,"Private photo")
+                        if(hidden) Glyph(Mark.Hidden,if(item.type==MediaType.VIDEO)"Private video" else "Private photo")
                         else {
                             val picture=image(item,true,previews)
                             val bitmap=picture?.bitmap

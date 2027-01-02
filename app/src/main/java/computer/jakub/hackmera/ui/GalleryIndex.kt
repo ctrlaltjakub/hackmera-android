@@ -45,13 +45,12 @@ internal class GalleryMerge(
     fun phoneCopy(item:Item):Item?=copies[item.key]
 
     init {
-        fun identity(item:Item)=Triple(item.type,item.file.size,item.digest)
-        val matched=links.values.mapTo(hashSetOf(),::identity)
+        val matched=links.values.mapTo(hashSetOf()) { it.key }
         val unknown=camera.filter { it.key !in cameraChecks }.mapTo(hashSetOf()) { it.type to it.file.size }
         checks=buildMap {
             putAll(cameraChecks)
             for(item in phone) {
-                val found=identity(item) in matched
+                val found=item.key in matched
                 if(found || item.type to item.file.size !in unknown)
                     put(item.key,ImportCheck(item.digest,found))
             }

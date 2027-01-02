@@ -130,7 +130,7 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
         val resolver=context.contentResolver
         hub.runTask(if(save.gallery) "Saving gallery copy" else "Saving original", {
             if(save.gallery) {
-                check(hub.canPublish(item)) { "This photo is marked NSFW. Sharing is off in Settings." }
+                check(hub.canPublish(item)) { "This file is marked NSFW. Sharing is off in Settings." }
                 item.withGalleryCopy(context.cacheDir,save.rotation) { it.save(resolver,uri) }
             }
             else {
@@ -154,7 +154,7 @@ private class PendingSave(val item:Item,val gallery:Boolean,val rotation:Int)
             hub.problem="Wait for the current task to finish and check the original before saving."
         else {
             if(gallery && !hub.canPublish(item)) {
-                hub.problem="This photo is marked NSFW. Sharing is off in Settings."
+                hub.problem="This file is marked NSFW. Sharing is off in Settings."
                 return@save
             }
             pending=PendingSave(item,gallery,hub.rotation(item.rotationKey))
@@ -323,29 +323,37 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
         if(merged!=null && selected==null) visible=""
     }
     val saveFile=rememberSaveFile(hub,selected)
-    var reviewPlan by remember(scan,card,phone,hub.galleryRevision) { mutableStateOf<DeletionChoices?>(null) }
+    var reviewPlan by remember(scan,card,phone,hub.galleryRevision) { mutableStateOf<RemovalOptions?>(null) }
+    fun reviewOptions(items:List<Item>,choices:DeletionChoices) {
+        reviewPlan=choices.options(items,pairs,checks.orEmpty().mapValues { it.value.hash })
+        if(reviewPlan==null) hub.problem="The files changed. Reopen Gallery and review the selection."
+    }
     fun review(items:List<Item>) {
-        hub.reviewDeletion(items) { reviewPlan=it }
+        hub.reviewDeletion(items) { reviewOptions(items,it) }
     }
     fun reviewRaw(items:List<Item>) {
         if(items.isNotEmpty() && items.all { it.type==MediaType.RAW })
-            hub.reviewRawDeletion(items) { reviewPlan=it }
+            hub.reviewRawDeletion(items) { reviewOptions(items,it) }
     }
-    reviewPlan?.let { choices ->
+    reviewPlan?.let { options ->
+        var include by remember(options) { mutableStateOf(false) }
+        val choices=options.together?.takeIf { include } ?: options.selected
         val phonePlan=choices.phone
         val cameraPlan=choices.camera
         GalleryRemovalDialog(
-            phone=remember(phonePlan,pairs) { phonePlan?.summary(pairs) },
-            camera=remember(cameraPlan,pairs) { cameraPlan?.summary(pairs) },
+            phone=remember(phonePlan) { phonePlan?.summary() },
+            camera=remember(cameraPlan) { cameraPlan?.summary() },
             rawOnly=(phonePlan ?: checkNotNull(cameraPlan)).rawOnly,
             enabled=hub.busy==null,
             canRemoveOnCard=writable && card===cameraPlan?.card,
             syncGallery=hub.galleryPublic,
+            companionLabel=options.companion,include=include,changeInclude={include=it},
             dismiss={reviewPlan=null}
         ) { removePhone,removeCamera ->
             reviewPlan=null
             val removeCurrent=if(selected?.card==null) removePhone else removeCamera
-            hub.deleteMedia(phonePlan.takeIf { removePhone },cameraPlan.takeIf { removeCamera }) {
+            hub.deleteMedia(phonePlan.takeIf { removePhone },cameraPlan.takeIf { removeCamera },
+                keeping=phonePlan.takeIf { !removePhone && removeCamera }) {
                 if(removeCurrent) visible=""
                 clearSelection()
             }
@@ -514,7 +522,9 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
                     val cameraOnly=shot.card!=null && saved==false
                     val location=remember { mutableStateOf<LayoutCoordinates?>(null) }
                     val scale by animateFloatAsState(if(chosen).87f else 1f,tween(160),label="Selection")
-                    val privacy=hub.isNsfw(shot,img?.rotationKey)
+                    val privacyKey=if(shot.type==MediaType.VIDEO) hub.videoPrivacyKey(shot,checks?.get(shot.key))
+                        else img?.rotationKey
+                    val privacy=hub.isNsfw(shot,privacyKey)
                     val rotationKey=img?.rotationKey
                     val turn=remember(rotationKey) { derivedStateOf { rotationKey?.let(hub::rotation) ?: 0 } }
                     Box(Modifier.animateItem(fadeInSpec=null,fadeOutSpec=tween(90),
@@ -622,10 +632,11 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
                     }
                     if(note!=null) Text(note,fontSize=13.sp,modifier=Modifier.padding(bottom=6.dp))
                     val enabled=checked!=null && picked.isNotEmpty() && hub.busy==null
+                    val shareable=enabled && selectedItems.none { hub.isNsfw(it,index.imports[it.key]?.hash)==true }
                     if(raws.isNotEmpty() || card!=null) {
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                             horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            QuietButton(onClick={hub.share(selectedItems)},enabled=enabled) {
+                            QuietButton(onClick={hub.share(selectedItems)},enabled=shareable) {
                                 Glyph(Mark.Share)
                                 Spacer(Modifier.width(6.dp))
                                 Text("Share")
@@ -656,7 +667,7 @@ private suspend fun Hub.galleryMerge(card:Card?,camera:List<Item>,phone:List<Ite
                             horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally)) {
                             GalleryPrivacyButton(hub,picked,enabled,null,bulk=true,compact=compact,finished=::clearSelection)
                             if(card==null && raws.isEmpty()) {
-                                GlyphButton(Mark.Share,"Share",enabled) {hub.share(selectedItems)}
+                                GlyphButton(Mark.Share,"Share",shareable) {hub.share(selectedItems)}
                             }
                             if(transfer) Box(Modifier.weight(1f)) {
                                 val size=sizeLabel(transferFiles.sumOf { it.file.size.coerceAtLeast(0) })

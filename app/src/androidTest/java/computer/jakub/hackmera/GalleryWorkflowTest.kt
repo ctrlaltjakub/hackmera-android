@@ -104,9 +104,13 @@ class GalleryWorkflowTest {
         return out.toByteArray()
     }
 
-    private fun fixture(count:Int,writable:Boolean=false,imports:Int=count) {
+    private fun fixture(count:Int,writable:Boolean=false,imports:Int=count,movies:Int=0) {
         library=computer.jakub.hackmera.media.Collection(folder.root.resolve("gallery"))
-        val files=(0 until count).associate { "DCIM/PICT"+(it+1).toString().padStart(4,'0')+".JPG" to landscape(it) }
+        val files=(0 until count).associate {
+            val number=(it+1).toString().padStart(4,'0')
+            if(it>=count-movies) "DCIM/MOVI$number.AVI" to avi(landscape(it))
+            else "DCIM/PICT$number.JPG" to landscape(it)
+        }
         val drive=object:Drive {
             override val id="fixture"
             // A writable fixture advertises copy support to the UI only.
@@ -129,8 +133,8 @@ class GalleryWorkflowTest {
         card.items().take(imports).forEach { library.import(it) }
     }
 
-    private fun open(count:Int=5) {
-        fixture(count)
+    private fun open(count:Int=5,movies:Int=0) {
+        fixture(count,movies=movies)
         test.setContent {
             hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Hackmera(hub)
@@ -467,6 +471,16 @@ class GalleryWorkflowTest {
         test.onNode(add).performClick()
         waitFor(remove)
         test.runOnIdle { assertEquals(setOf(jpeg.digest,raw.digest),hub.starred) }
+        test.onNode(hasContentDescription("Delete") and isEnabled()).performClick()
+        waitFor(hasText("Also delete RAW"))
+        val also=test.onNodeWithText("Also delete RAW")
+        also.assertIsOff()
+        test.onNode(hasText(raw.file.name,substring=true) and hasAnyAncestor(isDialog())).assertDoesNotExist()
+        also.performClick()
+        also.assertIsOn()
+        test.onNode(hasText(raw.file.name,substring=true) and hasAnyAncestor(isDialog())).assertExists()
+        test.onNodeWithText("Cancel").performClick()
+        test.runOnIdle { assertEquals(2,hub.phone.size) }
         test.onNode(remove).performClick()
         test.runOnIdle { assertTrue(hub.starred.isEmpty()) }
         test.onNodeWithText("RAW").performScrollTo().performClick()
@@ -624,6 +638,34 @@ class GalleryWorkflowTest {
         assertEquals(2,library.scan().size)
     }
 
+    @Test fun markedVideoWaitsForRevealBeforePlaybackAndLocksAgainOnReturn() {
+        open(2,movies=1)
+        val video=test.onNodeWithContentDescription("MOVI0002.AVI")
+        val reveal=hasText("Tap to reveal · NSFW")
+        video.performClick()
+        waitFor(hasText("Play"))
+        test.onNodeWithContentDescription("Mark NSFW").performClick()
+        test.onNodeWithText("Mark NSFW").performClick()
+        waitFor(reveal)
+        test.onNodeWithText("Play").assertDoesNotExist()
+        test.onNodeWithContentDescription("Save original").assertIsNotEnabled()
+        test.onNodeWithText("NSFW · Phone gallery sharing is off").assertExists()
+        test.onNode(reveal).performClick()
+        waitFor(hasText("Play"))
+        test.onNodeWithContentDescription("Save original").assertIsEnabled()
+        test.onNodeWithText("Share").assertIsNotEnabled()
+        test.onNodeWithText("Unmark NSFW to share this video.").assertExists()
+        test.onNodeWithContentDescription("Back").performClick()
+        video.assert(hasStateDescription("NSFW · hidden")).performClick()
+        waitFor(reveal)
+        test.onNodeWithText("Play").assertDoesNotExist()
+        test.onNodeWithContentDescription("Unmark NSFW").performClick()
+        test.onNodeWithText("Unmark NSFW").performClick()
+        waitFor(hasText("Play"))
+        test.onNodeWithText("Share").assertIsEnabled()
+        test.onNode(reveal).assertDoesNotExist()
+    }
+
     @Test fun googlePhotosGuideOpensInSettingsWithoutChangingPrivacyOrStartingSync() {
         open(1)
         test.onNodeWithText("Settings").performClick()
@@ -634,7 +676,7 @@ class GalleryWorkflowTest {
         test.onNodeWithText("Customize by app",substring=true).performScrollTo().assertIsDisplayed()
         test.onNodeWithText("Got it").performClick()
         test.onNodeWithText("Find photos in Google Photos").assertDoesNotExist()
-        test.onNodeWithText("Show photos marked as NSFW in phone gallery").performScrollTo().assertIsOff()
+        test.onNodeWithText("Show NSFW photos and videos in phone gallery").performScrollTo().assertIsOff()
         test.onNodeWithText("Show in phone gallery").assertDoesNotExist()
     }
 
@@ -646,7 +688,7 @@ class GalleryWorkflowTest {
         test.onNodeWithText("Mark NSFW").performClick()
         waitFor(hasText("Tap to reveal · NSFW"))
         test.onNodeWithText("Settings").performClick()
-        val sharing=test.onNodeWithText("Show photos marked as NSFW in phone gallery")
+        val sharing=test.onNodeWithText("Show NSFW photos and videos in phone gallery")
         sharing.performScrollTo().assertIsOff()
         // An earlier success message must not block this row on a short phone.
         sharing.performClick()
@@ -757,6 +799,28 @@ class GalleryWorkflowTest {
         first.assert(!hidden)
         second.assert(!hidden)
         assertEquals(3,library.scan().size)
+    }
+
+    @Test fun videoOnlyAndMixedSelectionsCanMarkAndUnmarkEverySelectedFile() {
+        open(3,movies=2)
+        val first=test.onNodeWithContentDescription("MOVI0002.AVI")
+        val second=test.onNodeWithContentDescription("MOVI0003.AVI")
+        val photo=test.onNodeWithContentDescription("PICT0001.JPG")
+        val hidden=hasStateDescription("NSFW · hidden")
+        for(other in listOf(second,photo)) {
+            for(mark in listOf(true,false)) {
+                selectTwo(first,other)
+                if(!mark) test.onNodeWithContentDescription("Share").assertIsNotEnabled()
+                test.onNode(hasText("NSFW") and hasClickAction() and !hasAnyAncestor(hasTestTag("gallery-grid"))).performClick()
+                val action=hasText(if(mark)"Mark NSFW" else "Unmark NSFW") and hasAnyAncestor(isDialog())
+                test.onNode(action).performScrollTo().performClick()
+                test.onNode(action).performClick()
+                test.waitUntil(10000) { hub.busy==null && test.onAllNodesWithText("2 selected").fetchSemanticsNodes().isEmpty() }
+                first.assert(if(mark)hidden else !hidden)
+                other.assert(if(mark)hidden else !hidden)
+                (if(other===second)photo else second).assert(!hidden)
+            }
+        }
     }
 
     @Test fun reviewingDeletionNeverMovesThePhotoOrItsControls() {
