@@ -64,7 +64,7 @@ import java.nio.ByteOrder
 
     private fun open(initial:Frame?=null) {
         test.setContent {
-            hub=viewModel<Hub> { Hub(app).apply { if(initial!=null) useFrame(initial) } }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false).apply { if(initial!=null) useFrame(initial) } }
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
                 Theme {
                     val files=sources.value

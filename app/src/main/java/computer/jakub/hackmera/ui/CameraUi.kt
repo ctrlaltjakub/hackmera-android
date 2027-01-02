@@ -13,7 +13,7 @@ internal class CameraUi private constructor(val device:Hub?,val sample:PreviewCa
     val card get()=device?.card ?: sample?.card
     val busy get()=device?.busy ?: sample?.work?.label
     val paused get()=device?.paused ?: demo.paused
-    val saved get()=device?.saved ?: sample?.saved
+    val saved get()=device?.reconnectTarget ?: sample?.saved
     val hardwareSeen get()=device?.hardwareSeen ?: demo.hardwareSeen
     val remotes get()=device?.remotes ?: demo.remotes
     val ejected get()=device?.ejected ?: (sample?.scene==Scene.EJECTED)

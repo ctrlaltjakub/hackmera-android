@@ -41,17 +41,16 @@ import computer.jakub.hackmera.media.galleryMime
 
 @Composable internal fun GalleryPrivacySettings(hub:Hub) {
     var confirm by remember { mutableStateOf(false) }
-    Choice("Allow NSFW in phone gallery",
-        if(hub.nsfwGallery) "Marked photos can be shared. Thumbnails stay blurred here."
-        else "Keep marked photos out of your phone gallery.",
+    Choice("Show photos marked as NSFW in phone gallery",
+        if(hub.nsfwGallery) "Thumbnails stay blurred in Hackmera. Other apps can see these photos."
+        else "Keep these photos out of your phone gallery.",
         hub.nsfwGallery,hub.busy==null) { allow ->
         if(allow) confirm=true else hub.allowNsfwGallery(false)
     }
-    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Title("Allow sharing NSFW photos?")},
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Title("Show photos marked as NSFW?")},
         text={Column(Modifier.verticalScroll(rememberScrollState())) {
             Copy("Other apps may see these photos and back them up to the cloud.")
-            if(hub.galleryPublic) Copy("Your phone gallery will include existing marked JPEGs. Turning this off while syncing removes verified, unchanged copies from your phone gallery. Cloud backups may remain.")
-            else Copy("If you turn on gallery sync, it will also include existing marked JPEGs.")
+            if(hub.galleryPublic) Copy("This includes existing JPEGs marked as NSFW. Turning this off removes verified, unchanged copies from your phone gallery. Cloud backups may remain.")
         }},confirmButton={Button(onClick={hub.allowNsfwGallery(true);confirm=false}) { Text("Allow sharing") }},
         dismissButton={TextButton(onClick={confirm=false}) {Text("Cancel")}})
 }
@@ -98,7 +97,7 @@ import computer.jakub.hackmera.media.galleryMime
     }
     val mark=choose
     val title=when(mark) {
-        null -> if(bulk) "NSFW photos" else "NSFW options"
+        null -> if(bulk) "Photos marked as NSFW" else "NSFW options"
         true -> "Mark as NSFW?"
         false -> "Remove NSFW mark?"
     }
@@ -123,7 +122,7 @@ import computer.jakub.hackmera.media.galleryMime
                 else if(photos.any { it.card!=null }) Copy("This applies to matching photos on the camera and in Hackmera on your phone.")
                 if(mark) {
                     Copy("Blur in Hackmera, including verified partners separated by a RAW move. Photos stay visible on the camera.")
-                    if(hub.nsfwGallery) Copy("You allow NSFW photos in your phone gallery. Shared copies stay visible.")
+                    if(hub.nsfwGallery) Copy("You allow photos marked as NSFW in your phone gallery. Shared copies stay visible.")
                     else if(Build.VERSION.SDK_INT>=29)
                         Copy("Remove unchanged copies Hackmera shared to the phone gallery. Other copies and cloud backups may remain.")
                     else Copy("Check previously saved copies and cloud backups separately.")
@@ -175,11 +174,7 @@ internal fun openGalleryCopy(context:Context,uri:Uri,item:Item,note:(String)->Un
     },modifier=Modifier.fillMaxWidth(),enabled=enabled) {
         Glyph(Mark.Photos)
         Spacer(Modifier.width(10.dp))
-        Text(when {
-            syncing -> "Open in phone gallery"
-            modern -> "Show in phone gallery"
-            else -> "Save gallery copy"
-        },Modifier.weight(1f))
+        Text(if(modern) "Open in phone gallery" else "Save gallery copy",Modifier.weight(1f))
         Glyph(Mark.Right,size=18)
     }
     if(!syncing) Text("Shares a copy. Gallery apps may back it up to the cloud.",fontSize=12.sp,lineHeight=16.sp)

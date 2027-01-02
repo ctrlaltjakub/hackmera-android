@@ -19,7 +19,7 @@ Hackmera is an Android app for the Kodak Charmera. Browse photos and videos over
 
 1. Download the APK (Android installation file) above. Open it **on your phone** and tap **Install**.
 2. Open Hackmera. To try it without a camera, go to **Films** and choose a film simulation or create your own.
-3. To browse your card, leave the microSD in the Charmera and connect it with a USB-C data cable. Your phone needs USB host support. Allow USB access and select the camera drive containing `DCIM` and `SPIDCIM` if Android asks.
+3. To browse your card, leave the microSD in the Charmera and connect it with a USB-C data cable. Your phone needs USB host support. When Android opens the card, tap **Use this folder → Allow**. Hackmera remembers each card. If Android cannot identify one drive, choose the card containing `DCIM` and `SPIDCIM`. Android may also ask for USB access.
 
 Choose **System**, **Light** or **Dark** in **Settings → Appearance**. Explore the camera screens with sample data under **Settings → Developer settings → Simulate a connection**.
 
@@ -41,7 +41,7 @@ Development builds use a different signing key and need a matching development u
 
 ## Camera and gallery
 
-**Camera** shows media counts, free space and an estimate of remaining shots when available. Tap the book for the illustrated button guide. Open **Camera details** to check hardware or forget a saved drive.
+**Camera** shows media counts, free space and an estimate of remaining shots when available. Tap the book for the illustrated button guide. Check hardware in **Camera details**. To repeat setup for one card, open **Settings → Developer settings → Forget my Charmera**. Other cards keep their permissions. The shot estimate shows JPEG or JPEG + RAW. With automatic RAW transfer on, it estimates JPEG capacity after moving RAW files. Until you reconnect, RAW files still use card space.
 
 **Gallery** combines camera and phone files in one timeline. A check mark means both have identical copies. A camera icon means the shot is only on the card. Phone-only shots have no badge.
 
@@ -63,9 +63,9 @@ In **Settings → When connected**, choose what happens when you plug in the cam
 
 ### Phone gallery
 
-On Android 10 or later, turn on **Settings → Phone gallery → Show in phone gallery**. Existing and new JPEGs, including developed photos, go to `Pictures/Hackmera`. Videos go to `Movies/Hackmera`. **RAW files stay in Hackmera** unless you export them yourself.
+On Android 10 or later, Hackmera automatically shares imported JPEGs and videos with your phone gallery, including earlier imports. JPEGs, including developed photos, go to `Pictures/Hackmera`. Videos go to `Movies/Hackmera`. **RAW files stay in Hackmera** unless you export them yourself.
 
-Rotations, deletions and restores in Hackmera also update matching gallery copies. Turning sync off leaves shared files in place. Other gallery apps may back them up online. On Android 8 and 9, use **Save gallery copy** for individual files.
+Rotations, deletions and restores in Hackmera also update matching gallery copies. Delete a linked JPEG or video in your phone gallery and Hackmera moves its phone original to **Recently deleted** when the app sees the change. A paired RAW, the camera original and separate backups stay intact. Removing a photo only from a cloud album does not delete the file on your phone. Other gallery apps may back them up online. On Android 8 and 9, use **Save gallery copy** for individual files.
 
 - **A file won’t sync?** Open **Review sync issues** in Phone gallery to see the file, reason and recovery options. For a copy in Trash, restore it in your gallery and tap **Retry**, choose **Keep in Trash** or save a separate copy.
 - **Looking for an import?** In Google Photos, open **Collections → On this device → Hackmera**. Hackmera uses capture times where available and the original file date otherwise. [Google Photos groups shots before 04:00 with the previous day](https://support.google.com/photos/answer/6128850?co=GENIE.Platform%3DAndroid&hl=en). Older backups may keep a different date. See **How to show photos in Google Photos** in Hackmera’s settings.
@@ -96,7 +96,13 @@ Use **⋮ → Export PNG** to share a simulation’s icon and settings in one im
 
 Use **Photos and videos only** for media and capture records, or **Full card backup** to include recognised settings and support files. Hackmera excludes installers and unrelated files. Open **Camera → Saved backups** to manage ZIPs or import their media.
 
-**Export important photos and backups before uninstalling Hackmera or clearing its data.** Android removes the app’s private library, backups and Recently deleted folder.
+### Keep your library after reinstalling
+
+1. Open **Settings → Saved library → Set up or restore**. Choose **Documents** on your phone or its **Hackmera** folder and allow access.
+2. Wait for **Up to date** before uninstalling. Hackmera keeps an additional copy of your imports, RAW files, saved backups, film simulations, stars, rotations and privacy marks in `Documents/Hackmera`. Later changes save automatically. This uses extra phone storage. The files are hidden from photo galleries but **unencrypted**.
+3. After reinstalling, tap **Set up or restore** and grant access to the same folder. Hackmera checks the saved files and restores the library. You’ll need to approve camera cards again. Android can also restrict access to gallery copies made before uninstalling. Check those copies before saving duplicates.
+
+This folder tracks changes, including deletions. Keep independent backups elsewhere. Android removes private app data and **Recently deleted** on uninstall. Without a completed save, private files may be lost.
 
 ## Camera software
 

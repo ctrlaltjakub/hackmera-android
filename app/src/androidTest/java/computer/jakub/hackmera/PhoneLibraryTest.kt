@@ -77,7 +77,7 @@ class PhoneLibraryTest {
     }
     private fun start() {
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Hackmera(hub)
         }
         test.waitForIdle()
@@ -217,7 +217,7 @@ class PhoneLibraryTest {
         remove.performScrollTo().performClick()
         test.onNodeWithText("Backup in use").assertIsDisplayed()
         check(pending.delete())
-        test.runOnIdle { hub.setVisibility(!hub.galleryPublic) }
+        test.runOnIdle { hub.runTask("Refresh backups",{}) {} }
         // Showing prior imports now runs in the background. A running task
         // legitimately locks backups, so check the dialog after it finishes.
         test.waitUntil(10000) { hub.busy==null }

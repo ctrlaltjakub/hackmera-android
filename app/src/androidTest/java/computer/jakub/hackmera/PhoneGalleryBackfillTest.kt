@@ -134,12 +134,13 @@ class PhoneGalleryBackfillTest {
         }
     }
 
-    private fun visibility(enabled:Boolean) {
-        test.runOnIdle { hub.setVisibility(enabled) }
+    private fun sync() {
+        test.waitUntil(20_000) { hub.galleryReady }
+        test.runOnIdle { hub.syncPhoneGallery() }
         test.waitUntil(20_000) { hub.busy==null }
         test.runOnIdle {
             assertNull(hub.problem)
-            assertEquals(enabled,hub.galleryPublic)
+            assertTrue(hub.galleryPublic)
         }
     }
 
@@ -197,12 +198,12 @@ class PhoneGalleryBackfillTest {
             }
             test.setContent { hub=viewModel<Hub> { Hub(app) } }
             test.waitUntil(10_000) { hub.phone.size==1 }
-            visibility(true)
+            sync()
             assertTrue(hub.galleryFailures.toString(),hub.galleryFailures.isEmpty())
             assertEquals(uri,rows().single().uri)
             assertEquals(0,rows().single().pending)
             assertGalleryDate(uri,item.file.modified)
-            visibility(true)
+            sync()
             assertEquals(uri,rows().single().uri)
         } finally {
             resolver.delete(uri,null,null)
@@ -210,7 +211,7 @@ class PhoneGalleryBackfillTest {
         }
     }
 
-    @Test fun alpha11UpgradeRepairsPhotoAndVideoDatesWithoutRepublishing() {
+    @Test fun alpha11UpgradeRepairsDatesAndIncludesUnsharedPhotosWithoutDuplicates() {
         emulator()
         val photo=store("old.jpg",jpeg(0xff425271.toInt()))
         val clip=store("old.avi",avi(jpeg(0xff512916.toInt())),1664321000000L)
@@ -231,14 +232,16 @@ class PhoneGalleryBackfillTest {
             prefs.edit().putBoolean("public",true).putBoolean("galleryBackfilled",true)
                 .putBoolean("galleryIncludesExisting",true).putBoolean("hackmeraFoldersMigrated",true).commit()
             test.setContent { hub=viewModel<Hub> { Hub(app) } }
-            test.waitUntil(15_000) { prefs.getBoolean("hackmeraDatesMigrated",false) }
-            assertEquals(before,rows())
+            test.waitUntil(15_000) { hub.galleryReady }
+            assertTrue(prefs.getBoolean("hackmeraDatesMigrated",false))
+            assertEquals(before,rows().filter { it.uri in copies.values })
             for((item,uri) in copies) {
                 assertGalleryDate(uri,item.file.modified)
                 assertEquals(item.digest,checkNotNull(resolver.openInputStream(uri)).use { it.readBytes() }.sha256())
                 assertEquals(item.digest,item.open().use { it.readBytes() }.sha256())
             }
-            assertFalse(unshared.local!!.parentFile!!.resolve("public").exists())
+            assertTrue(unshared.local!!.parentFile!!.resolve("public").exists())
+            assertEquals(3,rows().size)
             assertFalse(hidden.local!!.parentFile!!.resolve("public").exists())
             assertTrue(hub.galleryFailures.isEmpty())
         } finally {
@@ -266,7 +269,7 @@ class PhoneGalleryBackfillTest {
         test.setContent { hub=viewModel<Hub> { Hub(app) } }
         test.waitUntil(10_000) { hub.phone.size==1 }
         try {
-            visibility(true)
+            sync()
             val row=rows().single()
             val tags=checkNotNull(resolver.openInputStream(row.uri)).use { ExifInterface(it) }
             assertEquals(standard,tags.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
@@ -276,7 +279,7 @@ class PhoneGalleryBackfillTest {
                 assertTrue(it.moveToFirst())
                 assertEquals(expected,it.getLong(0))
             }
-            visibility(true)
+            sync()
             assertEquals(row,rows().single())
             assertTrue(hub.galleryFailures.isEmpty())
             assertArrayEquals(bytes,item.open().use { it.readBytes() })
@@ -298,11 +301,11 @@ class PhoneGalleryBackfillTest {
         test.setContent { hub=viewModel<Hub> { Hub(app) } }
         test.waitUntil(10_000) { hub.phone.size==1 }
         try {
-            visibility(true)
+            sync()
             val row=rows().single()
             assertGalleryDate(row.uri,expected)
             assertEquals(photo.digest,checkNotNull(resolver.openInputStream(row.uri)).use { it.readBytes() }.sha256())
-            visibility(true)
+            sync()
             assertEquals(row,rows().single())
             assertGalleryDate(row.uri,expected)
         } finally {
@@ -313,6 +316,130 @@ class PhoneGalleryBackfillTest {
     private fun setTrashed(uri:Uri,trashed:Boolean) {
         val values=ContentValues().apply { put(MediaColumns.IS_TRASHED,if(trashed) 1 else 0) }
         assertEquals(1,resolver.update(uri,values,null,null))
+    }
+
+    @Test fun galleryDeletionOnlyRemovesLinkedPhoneMediaAndSuppressesAutomaticReimport() {
+        emulator()
+        val photo=store("copy.jpg",jpeg(0xff811572.toInt()))
+        val raw=store("copy.dng",byteArrayOf(11,12,13,14))
+        val video=store("movie.avi",avi(jpeg(0xff801844.toInt())))
+        val hidden=store("private.jpg",jpeg(0xff185987.toInt()))
+        library.privacy.change(setOf(hidden.digest),true)
+        try {
+            test.setContent { hub=viewModel<Hub> { Hub(app) } }
+            test.waitUntil(20_000) { hub.galleryReady }
+            assertTrue(hub.galleryFailures.toString(),hub.galleryFailures.isEmpty())
+            val published=rows()
+            assertEquals(setOf(photo.file.name,video.file.name),published.map { it.name }.toSet())
+            test.runOnIdle { hub.rotate(photo.rotationKey) }
+            test.waitUntil(15_000) { rows().size==2 && published.single { it.name==photo.file.name } !in rows() }
+            sync()
+            assertEquals(4,hub.phone.size) // Rotating retired the old orientation only.
+            rows().forEach { assertEquals(1,resolver.delete(it.uri,null,null)) }
+            // Return to the app from a gallery, without tapping Sync.
+            test.runOnIdle { hub.resumed=true }
+            test.waitUntil(20_000) { hub.phone.size==2 }
+            assertEquals(setOf(raw,hidden),hub.phone.toSet())
+            assertEquals(setOf(photo.digest,video.digest),hub.deleted.map { it.item.digest }.toSet())
+            assertEquals(setOf(photo.digest,video.digest),app.getSharedPreferences("skipped-originals",0).all.keys)
+            sync()
+            assertTrue(rows().isEmpty())
+            test.runOnIdle { hub.recover(hub.deleted) }
+            test.waitUntil(15_000) { hub.busy==null }
+            assertNull(hub.problem)
+            assertTrue(hub.galleryFailures.toString(),hub.galleryFailures.isEmpty())
+            assertEquals(4,hub.phone.size)
+            assertEquals(2,rows().size)
+            assertTrue(app.getSharedPreferences("skipped-originals",0).all.isEmpty())
+        } finally {
+            if(::hub.isInitialized) test.runOnIdle { hub.resumed=false }
+            for(row in rows()) check(resolver.delete(row.uri,null,null)==1)
+        }
+    }
+
+    @Test fun verifiedTrashAndUndoWorkFromEitherGallery() {
+        emulator()
+        Assume.assumeTrue(Build.VERSION.SDK_INT>=30)
+        val photo=store("trash.jpg",jpeg(0xff105892.toInt()))
+        try {
+            test.setContent { hub=viewModel<Hub> { Hub(app) } }
+            test.waitUntil(20_000) { hub.galleryReady }
+            val uri=rows().single().uri
+            test.runOnIdle { hub.resumed=true }
+            setTrashed(uri,true)
+            test.waitUntil(15_000) { hub.deleted.size==1 }
+            assertTrue(hub.phone.isEmpty())
+            assertEquals(uri,rows(trashed=true).single().uri)
+            setTrashed(uri,false)
+            test.waitUntil(15_000) { hub.deleted.isEmpty() && hub.phone.size==1 }
+            assertEquals(photo,hub.phone.single())
+            assertEquals(uri,rows().single().uri)
+            setTrashed(uri,true)
+            test.waitUntil(15_000) { hub.deleted.size==1 }
+            test.runOnIdle { hub.recover(hub.deleted) }
+            test.waitUntil(15_000) { hub.busy==null }
+            assertNull(hub.problem)
+            assertTrue(hub.galleryFailures.toString(),hub.galleryFailures.isEmpty())
+            assertTrue(rows(trashed=true).isEmpty())
+            assertEquals(uri,rows().single().uri)
+            assertEquals(photo,hub.phone.single())
+        } finally {
+            if(::hub.isInitialized) test.runOnIdle { hub.resumed=false }
+            for(row in rows()+rows(trashed=true)) check(resolver.delete(row.uri,null,null)==1)
+        }
+    }
+
+    @Test fun hidingAMarkedPhotoIsNotAnExternalDeletion() {
+        emulator()
+        val photo=store("private.jpg",jpeg(0xff431078.toInt()))
+        val raw=store("private.dng",byteArrayOf(1,2,3,4))
+        library.privacy.change(setOf(photo.digest,raw.digest),true)
+        try {
+            test.setContent { hub=viewModel<Hub> { Hub(app) } }
+            test.waitUntil(20_000) { hub.galleryReady }
+            assertTrue(rows().isEmpty())
+            test.runOnIdle { hub.resumed=true;hub.allowNsfwGallery(true) }
+            test.waitUntil(15_000) { hub.busy==null }
+            assertEquals(photo.file.name,rows().single().name)
+            test.runOnIdle { hub.allowNsfwGallery(false) }
+            test.waitUntil(15_000) { hub.busy==null }
+            sync()
+            assertTrue(rows().isEmpty())
+            assertEquals(setOf(photo,raw),hub.phone.toSet())
+            assertTrue(hub.deleted.isEmpty())
+            assertTrue(app.getSharedPreferences("skipped-originals",0).all.isEmpty())
+            test.runOnIdle { hub.allowNsfwGallery(true) }
+            test.waitUntil(15_000) { hub.busy==null }
+            sync()
+            assertEquals(photo.file.name,rows().single().name)
+            assertTrue(hub.galleryFailures.toString(),hub.galleryFailures.isEmpty())
+        } finally {
+            if(::hub.isInitialized) test.runOnIdle { hub.resumed=false }
+            for(row in rows()) check(resolver.delete(row.uri,null,null)==1)
+        }
+    }
+
+    @Test fun missingPermissionOrDifferentMediaDatabaseCannotDeleteAnOriginal() {
+        emulator()
+        val previous=store("previous.jpg",jpeg(0xff446633.toInt()))
+        val reset=store("reset.jpg",jpeg(0xff774425.toInt()))
+        try {
+            test.setContent { hub=viewModel<Hub> { Hub(app) } }
+            test.waitUntil(20_000) { hub.galleryReady }
+            assertEquals(2,rows().size)
+            val proofs=app.getSharedPreferences("gallery-ledger",0)
+            val record=org.json.JSONObject(proofs.getString(reset.digest,null)!!)
+            proofs.edit().remove(previous.digest)
+                .putString(reset.digest,record.put("version","another database").toString()).apply()
+            rows().forEach { assertEquals(1,resolver.delete(it.uri,null,null)) }
+            sync()
+            assertTrue(rows().isEmpty())
+            assertEquals(setOf(previous,reset),hub.phone.toSet())
+            assertEquals(setOf(previous,reset),hub.galleryFailures.map { it.item }.toSet())
+            assertTrue(hub.deleted.isEmpty())
+        } finally {
+            for(row in rows()) check(resolver.delete(row.uri,null,null)==1)
+        }
     }
 
     private fun withTrashedCopy(resolve:(GalleryFailure,Uri)->Unit) {
@@ -327,7 +454,7 @@ class PhoneGalleryBackfillTest {
             setTrashed(old,true)
             test.setContent { hub=viewModel<Hub> { Hub(app) } }
             test.waitUntil(10_000) { hub.phone.size==3 }
-            visibility(true)
+            sync()
             val failure=test.runOnIdle {
                 assertTrue(hub.showGalleryFailures)
                 hub.galleryFailures.single()
@@ -355,7 +482,7 @@ class PhoneGalleryBackfillTest {
         test.runOnIdle { hub.keepGalleryCopyInTrash(failure) }
         test.waitUntil(10_000) { hub.busy==null }
         assertTrue(hub.galleryFailures.isEmpty())
-        visibility(true)
+        sync()
         assertEquals(1,rows().size)
         assertEquals(old,rows(trashed=true).single().uri)
     }
@@ -387,7 +514,7 @@ class PhoneGalleryBackfillTest {
         val fresh=after.single { it.name.startsWith(failure.item.file.name.substringBeforeLast('.')) }
         assertNotEquals(old,fresh.uri)
         assertGalleryDate(fresh.uri,failure.item.file.modified)
-        visibility(true)
+        sync()
         assertEquals(after,rows())
         assertEquals(old,rows(trashed=true).single().uri)
     }
@@ -401,7 +528,7 @@ class PhoneGalleryBackfillTest {
             checkNotNull(resolver.openOutputStream(old,"wt")).use { it.write(edited) }
             test.setContent { hub=viewModel<Hub> { Hub(app) } }
             test.waitUntil(10_000) { hub.phone.size==1 }
-            visibility(true)
+            sync()
             val failure=hub.galleryFailures.single()
             assertEquals(photo,failure.item)
             assertFalse(failure.inTrash)
@@ -416,7 +543,7 @@ class PhoneGalleryBackfillTest {
             val after=rows()
             assertEquals(2,after.size)
             assertGalleryDate(after.single { it.uri!=old }.uri,photo.file.modified)
-            visibility(true)
+            sync()
             assertTrue(hub.galleryFailures.isEmpty())
             assertEquals(after,rows())
             assertArrayEquals(edited,checkNotNull(resolver.openInputStream(old)).use { it.readBytes() })
@@ -433,7 +560,7 @@ class PhoneGalleryBackfillTest {
         test.setContent { hub=viewModel<Hub> { Hub(app) } }
         test.waitUntil(10_000) { hub.phone.size==1 }
         try {
-            visibility(true)
+            sync()
             assertTrue(hub.galleryFailures.isEmpty())
             val old=rows().single().uri
             checkNotNull(resolver.openOutputStream(old,"wt")).use { it.write(edited) }
@@ -456,7 +583,7 @@ class PhoneGalleryBackfillTest {
             assertNull(hub.problem)
             assertTrue(hub.galleryFailures.isEmpty())
             assertEquals(before,rows())
-            visibility(true)
+            sync()
             assertTrue(hub.galleryFailures.isEmpty())
             assertEquals(before,rows())
             assertArrayEquals(edited,contents(old))
@@ -476,7 +603,7 @@ class PhoneGalleryBackfillTest {
         test.setContent { hub=viewModel<Hub> { Hub(app) } }
         test.waitUntil(10_000) { hub.phone.size==2 }
         try {
-            visibility(true)
+            sync()
             assertEquals(owner.file.name,rows().single().name)
             var plan:DeletionChoices?=null
             test.runOnIdle { hub.reviewDeletion(listOf(owner)) { plan=it } }
@@ -495,17 +622,22 @@ class PhoneGalleryBackfillTest {
             assertEquals(listOf(owner,survivor),hub.phone)
             assertEquals(live,rows().single())
             // A full sync now sees the restored receipt in the refreshed list.
-            visibility(true)
+            sync()
             assertTrue(hub.galleryFailures.isEmpty())
             assertEquals(live,rows().single())
             assertArrayEquals(saved,checkNotNull(resolver.openInputStream(live.uri)).use { it.readBytes() })
             for(item in hub.phone) assertArrayEquals(data,item.open().use { it.readBytes() })
+            assertEquals(1,resolver.delete(live.uri,null,null))
+            sync()
+            assertTrue(hub.phone.isEmpty())
+            assertEquals(2,hub.deleted.size)
+            assertTrue(rows().isEmpty())
         } finally {
             for(row in rows()) check(resolver.delete(row.uri,null,null)==1)
         }
     }
 
-    @Test fun enablingPublishesPriorImportsOnceWhileSensitivePhotosStayPrivate() {
+    @Test fun automaticallyPublishesPriorImportsOnceWhileSensitivePhotosStayPrivate() {
         emulator()
         val photo=store("visible.jpg",jpeg(0xff512846.toInt()))
         val clip=store("video.avi",avi(jpeg(0xff428e8e.toInt())),1689900000000L)
@@ -513,19 +645,17 @@ class PhoneGalleryBackfillTest {
         val raw=store("source.dng",byteArrayOf(1,2,3,4))
         library.privacy.change(setOf(hidden.digest),true)
         val originals=library.scan()
+        val legacy=expose(context,photo,0) { true }
+        val legacyVideo=expose(context,clip,0) { true }
         test.setContent { hub=viewModel<Hub> { Hub(app) } }
-        test.waitUntil(10_000) { hub.phone.size==4 }
+        test.waitUntil(10_000) { hub.galleryReady && hub.phone.size==4 }
         test.runOnIdle {
-            assertFalse(hub.galleryPublic)
+            assertTrue(hub.galleryPublic)
             assertEquals(true,hub.isNsfw(hidden))
             assertFalse(hub.canPublish(hidden))
             assertFalse(hub.canPublish(raw))
         }
-        assertTrue(rows().isEmpty())
         try {
-            val legacy=expose(context,photo,0) { true }
-            val legacyVideo=expose(context,clip,0) { true }
-            visibility(true)
             val first=rows()
             assertEquals(listOf(legacy,legacyVideo),first.map { it.uri })
             assertEquals(listOf(photo.file.name,clip.file.name),first.map { it.name })
@@ -537,9 +667,7 @@ class PhoneGalleryBackfillTest {
                 assertEquals(item.digest,bytes.sha256())
             }
 
-            visibility(false)
-            assertEquals(first,rows())
-            visibility(true)
+            sync()
             assertEquals(first,rows())
             assertEquals(originals.sortedBy { it.key },library.scan().sortedBy { it.key })
             test.runOnIdle { hub.rotate(photo.rotationKey) }
@@ -602,11 +730,11 @@ class PhoneGalleryBackfillTest {
         prefs.edit().putBoolean("public",true).putBoolean("galleryBackfilled",true)
             .putBoolean("galleryIncludesExisting",true).putBoolean("cameraRollMigrated",true).commit()
         test.setContent { hub=viewModel<Hub> { Hub(app) } }
-        test.waitUntil(15_000) { prefs.getBoolean("hackmeraFoldersMigrated",false) }
-        assertFalse(hub.earlierImportsPending)
+        test.waitUntil(15_000) { hub.galleryReady }
+        assertTrue(prefs.getBoolean("hackmeraFoldersMigrated",false))
     }
 
-    @Test fun alpha10UpgradeMovesOnlyExistingVerifiedCopiesAndKeepsTheirUris() {
+    @Test fun alpha10UpgradePreservesOldUrisAndDoesNotRecreateGoneRows() {
         emulator()
         val before=store("before.jpg",jpeg(0xff6e1d82.toInt()))
         val video=store("movie.avi",avi(jpeg(0xff242493.toInt())))
@@ -624,22 +752,22 @@ class PhoneGalleryBackfillTest {
             upgradeFromAlpha10()
             val copies=rows()
             assertEquals(listOf(Row(old,before.file.name,0,"Pictures/Hackmera/"),
-                Row(oldVideo,video.file.name,0,"Movies/Hackmera/")),copies)
+                Row(oldVideo,video.file.name,0,"Movies/Hackmera/")),copies.filter { it.uri==old || it.uri==oldVideo })
             assertArrayEquals(dated,contents(old))
             assertEquals(video.digest,contents(oldVideo).sha256())
             assertGalleryDate(old,before.file.modified)
             assertGalleryDate(oldVideo,video.file.modified)
             assertEquals(before.digest,before.open().use { it.readBytes() }.sha256())
             assertFalse(raw.local!!.parentFile!!.resolve("public").exists())
-            assertFalse(unshared.local!!.parentFile!!.resolve("public").exists())
-            // Explicit sync can now include the two missing JPEGs. Verify the
-            // migrated date-tagged copy is still recognised in Pictures.
-            visibility(true)
+            assertTrue(unshared.local!!.parentFile!!.resolve("public").exists())
+            // No per-install proof for a legacy URI. Neither erase its
+            // original nor duplicate a potentially inaccessible public row.
+            sync()
             val synced=rows()
-            assertTrue(synced.containsAll(copies))
-            assertEquals(listOf(before,video,unshared,removed).map { it.file.name }.sorted(),synced.map { it.name }.sorted())
-            assertEquals(listOf("Pictures/Hackmera/","Pictures/Hackmera/","Pictures/Hackmera/","Movies/Hackmera/"),
-                synced.map { it.directory })
+            assertEquals(copies,synced)
+            assertEquals(listOf(before,video,unshared).map { it.file.name }.sorted(),synced.map { it.name }.sorted())
+            assertTrue(removed.local!!.isFile)
+            assertEquals(removed,hub.galleryFailures.single().item)
         } finally {
             for(row in rows()) check(resolver.delete(row.uri,null,null)==1)
         }
@@ -657,7 +785,7 @@ class PhoneGalleryBackfillTest {
             assertTrue(untracked.local!!.parentFile!!.resolve("public").delete())
             upgradeFromAlpha10()
             assertEquals(listOf(Row(uri,edited.file.name,0,"DCIM/Camera/"),
-                Row(other,untracked.file.name,0,"DCIM/Camera/")),rows())
+                Row(other,untracked.file.name,0,"DCIM/Camera/")),rows().filter { it.directory=="DCIM/Camera/" })
             assertArrayEquals(replacement,checkNotNull(resolver.openInputStream(uri)).use { it.readBytes() })
         } finally {
             for(row in rows()) check(resolver.delete(row.uri,null,null)==1)
@@ -708,7 +836,7 @@ class PhoneGalleryBackfillTest {
         library.privacy.change(setOf(marked),true)
         test.setContent { hub=viewModel<Hub> { Hub(app) } }
         test.waitForIdle()
-        visibility(true)
+        sync()
         val frame=Frame(ByteArray(1152000),960,"Example","original:"+"ac".repeat(32))
         val privateFrame=Frame(ByteArray(1152000) { 0x55 },960,"Hidden","original:"+marked)
         try {

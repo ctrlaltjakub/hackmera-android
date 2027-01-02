@@ -132,7 +132,7 @@ class GalleryWorkflowTest {
     private fun open(count:Int=5) {
         fixture(count)
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Hackmera(hub)
         }
         test.waitUntil(10000) { hub.phone.size==count }
@@ -178,9 +178,8 @@ class GalleryWorkflowTest {
             hub=viewModel<Hub> { Hub(app) }
             Hackmera(hub)
         }
-        test.waitUntil(10000) { hub.phone.size==1 }
-        test.onNodeWithText("Settings").performClick()
-        test.onNodeWithText("Show in phone gallery").performScrollTo().assertIsOff().performClick()
+        test.waitUntil(10000) { hub.galleryReady && hub.phone.size==1 }
+        test.runOnIdle { assertTrue(hub.galleryPublic) }
         waitFor(hasText("Phone gallery sync"))
     }
 
@@ -210,8 +209,8 @@ class GalleryWorkflowTest {
         assertEquals(listOf(name,name),gallery.attempts)
         waitFor(hasText("Phone gallery sync"))
         test.onNodeWithText("Close").performClick()
-        test.onNodeWithText("Show in phone gallery").performScrollTo().assertIsOn().performClick()
-        test.onNodeWithText("Review sync issues").assertDoesNotExist()
+        test.onNodeWithText("Show in phone gallery").assertDoesNotExist()
+        test.onNodeWithText("Review sync issues").performScrollTo().assertIsDisplayed()
     }
 
     @SdkSuppress(minSdkVersion=29)
@@ -244,7 +243,7 @@ class GalleryWorkflowTest {
         fixture(2,writable=true)
         assertTrue(card.writable)
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme { GalleryLibrary(hub,card,hub.phone,{},{},initialSource=1) }
         }
         val matched=hasContentDescription("PICT0001.JPG") and hasStateDescription("On phone and camera")
@@ -264,7 +263,7 @@ class GalleryWorkflowTest {
         fixture(3,writable=true,imports=2)
         val cardView=card.copy(index=card.index.filterValues { it.name!="PICT0002.JPG" })
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme { GalleryLibrary(hub,cardView,hub.phone,{},{}) }
         }
         val synced=hasContentDescription("PICT0001.JPG") and hasStateDescription("On phone and camera")
@@ -349,7 +348,6 @@ class GalleryWorkflowTest {
         clock.performScrollTo().assertIsOff().performClick()
         test.runOnIdle {
             assertTrue(hub.automaticClock && hub.automaticImport)
-            assertFalse(hub.galleryPublic)
         }
         media.performScrollTo().assertIsOn().performClick()
         clock.performScrollTo().assertIsOn()
@@ -456,7 +454,7 @@ class GalleryWorkflowTest {
         assertTrue(at>=0)
         val raw=store("RAW/PICT0001.DNG",module.copyOfRange(at,at+740).copyOf(1_843_940))
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme { GalleryLibrary(hub,null,hub.phone,{},{}) }
         }
         val paired=hasContentDescription(jpeg.file.name) and hasStateDescription("JPEG + RAW")
@@ -527,7 +525,7 @@ class GalleryWorkflowTest {
         val width=if(wide)824 else 380
         val height=if(wide)336 else 720
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             val thumbs=remember { Thumbnails() }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val density=Density(minOf(constraints.maxWidth/width.toFloat(),constraints.maxHeight/height.toFloat()))
@@ -591,7 +589,7 @@ class GalleryWorkflowTest {
 
     @Test fun markingCoversThePhotoAgainAfterSwipingAndBlocksPhoneGallerySharing() {
         open(2)
-        val label=if(android.os.Build.VERSION.SDK_INT>=29)"Show in phone gallery" else "Save gallery copy"
+        val label=if(android.os.Build.VERSION.SDK_INT>=29)"Open in phone gallery" else "Save gallery copy"
         test.onNodeWithContentDescription("PICT0001.JPG").performClick()
         waitFor(hasTestTag("viewer-photo"))
         test.onNodeWithText(label).performScrollTo().assertIsEnabled()
@@ -636,8 +634,8 @@ class GalleryWorkflowTest {
         test.onNodeWithText("Customize by app",substring=true).performScrollTo().assertIsDisplayed()
         test.onNodeWithText("Got it").performClick()
         test.onNodeWithText("Find photos in Google Photos").assertDoesNotExist()
-        test.onNodeWithText("Allow NSFW in phone gallery").performScrollTo().assertIsOff()
-        test.runOnIdle { assertFalse(hub.galleryPublic) }
+        test.onNodeWithText("Show photos marked as NSFW in phone gallery").performScrollTo().assertIsOff()
+        test.onNodeWithText("Show in phone gallery").assertDoesNotExist()
     }
 
     @Test fun nsfwSharingNeedsExplicitApprovalAndTurningItOffKeepsTheMark() {
@@ -648,7 +646,7 @@ class GalleryWorkflowTest {
         test.onNodeWithText("Mark NSFW").performClick()
         waitFor(hasText("Tap to reveal · NSFW"))
         test.onNodeWithText("Settings").performClick()
-        val sharing=test.onNodeWithText("Allow NSFW in phone gallery")
+        val sharing=test.onNodeWithText("Show photos marked as NSFW in phone gallery")
         sharing.performScrollTo().assertIsOff()
         // An earlier success message must not block this row on a short phone.
         sharing.performClick()
@@ -659,7 +657,7 @@ class GalleryWorkflowTest {
         sharing.assertIsOn()
         test.onNodeWithText("Gallery").performClick()
         waitFor(hasText("Tap to reveal · NSFW"))
-        val label=if(android.os.Build.VERSION.SDK_INT>=29)"Show in phone gallery" else "Save gallery copy"
+        val label=if(android.os.Build.VERSION.SDK_INT>=29)"Open in phone gallery" else "Save gallery copy"
         test.onNodeWithText(label).performScrollTo().assertIsEnabled()
         test.onNodeWithText("Settings").performClick()
         sharing.performScrollTo().performClick()
@@ -674,7 +672,7 @@ class GalleryWorkflowTest {
         library=computer.jakub.hackmera.media.Collection(folder.root.resolve("gallery"))
         library.privacy.change(setOf(hash),true)
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Hackmera(hub)
         }
         test.runOnIdle {
@@ -704,7 +702,7 @@ class GalleryWorkflowTest {
         library=computer.jakub.hackmera.media.Collection(folder.root.resolve("gallery"))
         library.privacy.change(setOf(item.digest),true)
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme { GalleryLibrary(hub,null,listOf(item),{},{}) }
         }
         waitFor(hasContentDescription(item.file.name) and hasStateDescription("NSFW · hidden"))

@@ -58,7 +58,7 @@ import java.nio.ByteOrder
     private fun show(item:Item,partner:Item?=null) {
         val phone=listOfNotNull(item,partner)
         test.setContent {
-            val hub=viewModel<Hub> { Hub(app) }
+            val hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme { GalleryLibrary(hub,null,phone,{},{}) }
         }
         if(partner!=null && item.type==computer.jakub.hackmera.camera.MediaType.RAW)

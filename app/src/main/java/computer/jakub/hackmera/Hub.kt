@@ -14,6 +14,7 @@ import computer.jakub.hackmera.media.*
 import computer.jakub.hackmera.update.AppUpdates
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -22,7 +23,7 @@ import java.io.File
 
 private val rollLock=Any()
 
-class Hub(private val app: Application): AndroidViewModel(app) {
+class Hub @JvmOverloads constructor(private val app: Application,enableGallery:Boolean=true): AndroidViewModel(app) {
     internal val trace=ConnectionTrace(app)
     val live=LiveUsb(app,viewModelScope,trace::live,trace::probe)
     internal val startup=StartupLab(app,viewModelScope,live.permissionAction)
@@ -63,6 +64,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         }
     }
     private val prefs = app.getSharedPreferences("workshop", Context.MODE_PRIVATE)
+    internal val phoneLibrary by lazy { LibrarySession(app,this,viewModelScope) }
     internal val updates=Updates(app,prefs,live,viewModelScope)
     internal val appUpdates=AppUpdates(app,viewModelScope) { appUpdateBlock }
     internal val appUpdateBlock:String? get()=when {
@@ -152,8 +154,8 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         private set
     var paused by mutableStateOf(prefs.getBoolean("paused",false))
         private set
-    var galleryPublic by mutableStateOf(prefs.getBoolean("public",false))
-        private set
+    // Android 10+ can publish app-owned rows without library-wide permissions.
+    val galleryPublic=enableGallery && android.os.Build.VERSION.SDK_INT>=29
     internal var nsfwGallery by mutableStateOf(prefs.getBoolean("nsfwGallery",false))
         private set
     internal fun allowNsfwGallery(enabled:Boolean) {
@@ -161,9 +163,13 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         prefs.edit().putBoolean("nsfwGallery",enabled).apply()
         if(galleryPublic) runTask("Updating phone gallery",{
             val marked=photos.scan(migrate=false).filter { it.rollEligible && isNsfw(it)==true }
-            if(enabled) syncRoll(marked,prior=true)
+            if(enabled) syncRoll(marked)
             else synchronized(rollLock) { marked.sumOf { withdrawShared(app,it) } }
-        }) { if(it>0) rollFailure() }
+        }) {
+            galleryRevision++
+            if(it>0 && enabled) rollFailure()
+            else if(it>0) problem="Some photos marked as NSFW couldn’t be verified or hidden. Check your phone gallery and cloud backups."
+        }
     }
     internal var automaticImport by mutableStateOf(prefs.getBoolean("automaticImport",false))
         private set
@@ -312,16 +318,21 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     }
     internal fun galleryItems(card:Card)=gallerySources.items(card)
     private val photos=computer.jakub.hackmera.media.Collection(File(app.noBackupFilesDir,"gallery"))
+    private val mirror=GalleryMirror(app)
+    private val galleryNotes=app.getSharedPreferences("gallery-issues",Context.MODE_PRIVATE)
     private val sharing=Sharing(app)
     private val imports=ImportStatus()
     internal var deleted by mutableStateOf(emptyList<DeletedOriginal>())
         private set
     var phone by mutableStateOf(emptyList<Item>())
         private set
+    internal var galleryReady by mutableStateOf(false)
+        private set
     init {
         // The view model may be created inside a Compose snapshot. Post
         // once before publishing any photo state from a background worker.
         viewModelScope.launch(Dispatchers.Main) {
+            val knownIssues=galleryNotes.all.keys
             withContext(Dispatchers.IO) {
                 observePrivacy()
                 runCatching { sharing.expire();photos.purgeExpired() }.onFailure {
@@ -330,20 +341,37 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 photos.rescan { items ->
                     rotations.migrate(items)
                     showPhone(items)
-                    if(galleryPublic && android.os.Build.VERSION.SDK_INT>=29) {
+                    if(galleryPublic) {
                         resumeGalleryIssues(items)
                         if(!prefs.getBoolean("hackmeraDatesMigrated",false) ||
                             !prefs.getBoolean("hackmeraFoldersMigrated",false)) repairGalleryDates(items)
                     }
                 }
+                if(galleryPublic) reconcileGallery(backfill=true)
+            }
+            if(galleryFailures.any { it.item.digest !in knownIssues }) showGalleryFailures=true
+            galleryReady=true
+            if(galleryPublic) {
+                val events=Channel<Unit>(Channel.CONFLATED)
+                launch {
+                    snapshotFlow { resumed }.collectLatest { active ->
+                        if(active) mirror.changes().collect { events.trySend(Unit) }
+                    }
+                }
+                for(event in events) {
+                    // Coalesce gallery notifications without cancelling a
+                    // half-finished move to Recently deleted when paused.
+                    delay(450)
+                    snapshotFlow { resumed && busy==null }.first { it }
+                    events.tryReceive()
+                    withContext(Dispatchers.IO) { reconcileGallery(backfill=false) }
+                }
             }
         }
     }
-    private val galleryNotes=app.getSharedPreferences("gallery-issues",Context.MODE_PRIVATE)
     internal var galleryFailures by mutableStateOf(emptyList<GalleryFailure>())
         private set
     internal var showGalleryFailures by mutableStateOf(false)
-    internal val legacyGalleryOptIn get()=!wholeGallery
 
     private fun resumeGalleryIssues(items:List<Item>)=synchronized(rollLock) {
         val notes=galleryNotes.all
@@ -370,7 +398,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     // external deletion on launch. Historical copies can outlive a private
     // deletion, so correct their dates without moving or republishing them.
     private suspend fun repairGalleryDates(items:List<Item>) {
-        val wasPending=earlierImportsPending && wholeGallery
+        val wasPending=earlierImportsPending
         val move=!prefs.getBoolean("hackmeraFoldersMigrated",false)
         val active=items.mapTo(hashSetOf()) { it.key }
         for(item in items+deleted.map { it.item }) {
@@ -449,13 +477,14 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 }
                 if(protected.isNotEmpty()) {
                     val unmarked=photos.scan(migrate=false).filter { it.digest in protected && isNsfw(it)==false }
-                    if(syncRoll(unmarked,prior=true)>0) rollFailure()
+                    if(syncRoll(unmarked)>0) rollFailure()
                 }
                 count to remaining
             } finally {
                 if(current!=null) refreshPrivacy(current)
             }
         }) { (count,remaining) ->
+            if(current==null) galleryRevision++
             done()
             if(remaining>0) problem="NSFW marked. Some shared copies couldn’t be verified or removed. Check your phone gallery and cloud backups."
             else note(when {
@@ -509,8 +538,85 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     // never block the UI, or resurrect an original after it moved to the bin.
     private fun rollFailure() {
         earlierImportsPending=true
-        prefs.edit().putBoolean("galleryIncludesExisting",wholeGallery).putBoolean("galleryBackfilled",false).apply()
+        prefs.edit().putBoolean("galleryBackfilled",false).apply()
         note("Some copies need attention. Open Settings → Phone gallery to review them.")
+    }
+
+    /** Reconcile only locally imported JPEGs and movies. The system gallery
+     * never owns a paired RAW, the camera original or an archive. */
+    private suspend fun reconcileGallery(backfill:Boolean) {
+        val snapshot=mirror.Snapshot()
+        val groups=phone.filter { it.rollEligible && canPublish(it) }.groupBy { it.digest }
+        val job=currentCoroutineContext()
+        var changed=false
+        var failed=false
+        fun recordFailure(item:Item,error:Exception) {
+            if(error is CancellationException) throw error
+            failed=true
+            galleryResult(item,error.galleryIssue())
+        }
+        for(group in groups.values) {
+            job.ensureActive()
+            synchronized(rollLock) {
+                if(group.any { it.local?.isFile!=true || !canPublish(it) }) return@synchronized
+                val linked=group.filter { it.hasSharedReceipt() }
+                val owner=linked.firstOrNull() ?: group.first()
+                try {
+                    when(val state=snapshot.state(owner)) {
+                        GalleryMirror.State.REMOVED,GalleryMirror.State.TRASHED -> {
+                            // If another private receipt exists it could still
+                            // represent a live copy. Never infer a group delete.
+                            if(linked.size!=1) throw GalleryException(GalleryIssue.LINK)
+                            val plan=photos.planDeletion(null,group,releases,expandPairs=false,
+                                checkActive={job.ensureActive()})
+                            val result=plan.execute(beforePrivateDelete={ items ->
+                                check(mirror.Snapshot(direct=true).state(owner)==state && canPublish(owner))
+                                autoImports.rememberDeletion(items)
+                            },checkActive={job.ensureActive()})
+                            if(result.trashed.isNotEmpty()) {
+                                changed=true
+                                if(state==GalleryMirror.State.TRASHED) mirror.rememberTrash(result.trashed)
+                                else mirror.forget(owner)
+                                galleryResult(owner,null)
+                            }
+                            check(result.failure==null)
+                        }
+                        GalleryMirror.State.UNLINKED,GalleryMirror.State.UNCERTAIN -> {
+                            // Adopt pre-upgrade rows only after re-verifying
+                            // their contents. An inaccessible prior URI stays
+                            // unresolved until the owner chooses what to do.
+                            if(backfill) syncOne(owner)
+                        }
+                        GalleryMirror.State.PRESENT -> Unit
+                    }
+                } catch(e:Exception) { recordFailure(owner,e) }
+            }
+        }
+        // A system Trash restore can also undo our corresponding reversible
+        // move. Only revive the original ticket for a verified, unchanged row.
+        val external=deleted.filter { mirror.fromExternalTrash(it) }.groupBy { it.item.digest }
+        for((digest,entries) in external) {
+            job.ensureActive()
+            if(digest in groups) continue
+            synchronized(rollLock) {
+                val owner=entries.firstOrNull { it.item.hasSharedReceipt() }?.item ?: return@synchronized
+                if(!canPublish(owner) || snapshot.state(owner)!=GalleryMirror.State.PRESENT) return@synchronized
+                try {
+                    if(owner.restoredInGallery(app)) {
+                        photos.recoverDeleted(entries,::forgetDeletions)
+                        changed=true
+                        mirror.forget(owner)
+                        syncOne(photos.scan(migrate=false).single { it.key==owner.key })
+                    }
+                } catch(e:Exception) {
+                    if(e is CancellationException) throw e
+                    note("Couldn’t restore the gallery file. Check Recently deleted in Hackmera.")
+                }
+            }
+        }
+        if(changed) photos.rescan(::showPhone)
+        if(failed) rollFailure()
+        else if(backfill || changed) earlierImportsPending=galleryFailures.isNotEmpty()
     }
 
     private fun skipTrashed(item:Item):Boolean {
@@ -523,11 +629,12 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         return false
     }
 
-    private fun syncOne(item:Item,separate:Boolean=false,explicit:Boolean=false):Uri?=synchronized(rollLock) {
+    private fun syncOne(item:Item,separate:Boolean=false,explicit:Boolean=false,recovering:List<Item> = emptyList()):Uri?=synchronized(rollLock) {
         if(!galleryPublic || !item.rollEligible || !canPublish(item)) return null
+        val undo=recovering.isNotEmpty()
         var target=item
         try {
-            val candidates=(phone.asSequence()+item).filter {
+            val candidates=(phone.asSequence()+recovering+item).filter {
                 it.digest==item.digest && it.rollEligible && it.local?.isFile==true && it.hasSharedReceipt()
             }.distinctBy { it.local }.toList()
             val owner=if(candidates.size>1) candidates.firstOrNull { it.hasGalleryRow(app) } ?: item
@@ -535,6 +642,12 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             target=owner
             val allowed={ galleryPublic && canPublish(owner) }
             if(owner.local?.isFile!=true) throw GalleryException(GalleryIssue.READ)
+            // A missing public URI can mean either an external deletion or
+            // revoked access after reinstalling. Never publish over it on
+            // reconnect, retry or rotation. Reconcile only trusted links.
+            if(undo) mirror.undo(owner)
+            if(!undo && !separate && owner.hasSharedReceipt() && !owner.hasGalleryRow(app))
+                throw GalleryException(GalleryIssue.LINK)
             val turns=rotation(owner.rotationKey)
             val result=when {
                 separate -> {
@@ -551,6 +664,17 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 skipTrashed(owner) -> if(explicit) throw GalleryException(GalleryIssue.TRASH) else null
                 else -> syncRollItem(app,owner,turns,allowed)
             }
+            if(result!=null) {
+                if(mirror.verified(owner,result) && galleryReady) galleryRevision++
+                if(undo) for(other in candidates) {
+                    // Recovering one of two identical imports can bring
+                    // back an obsolete receipt. Keep the surviving link
+                    // authoritative, without touching any public file.
+                    if(other.local==owner.local || other.hasGalleryRow(app)) continue
+                    for(receipt in other.galleryReceipts(checkNotNull(other.local?.parentFile)))
+                        if(receipt.isFile) check(receipt.delete())
+                }
+            }
             galleryResult(owner,null)
             result
         } catch(e:CancellationException) { throw e }
@@ -562,7 +686,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
 
     private fun finishGalleryReview() {
         showGalleryFailures=galleryFailures.isNotEmpty()
-        if(wholeGallery && galleryPublic) {
+        if(galleryPublic) {
             earlierImportsPending=showGalleryFailures
             prefs.edit().putBoolean("galleryBackfilled",!showGalleryFailures).apply()
         }
@@ -600,7 +724,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         }
     }
 
-    private suspend fun syncRoll(items:List<Item>,report:Boolean=false,prior:Boolean=false):Int {
+    private suspend fun syncRoll(items:List<Item>,report:Boolean=false,undo:Boolean=false):Int {
         if(!galleryPublic || android.os.Build.VERSION.SDK_INT<29) return 0
         val groups=items.filter { it.rollEligible && canPublish(it) }.groupBy { it.digest }.values
         var failed=0
@@ -611,7 +735,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 // A second card or a new file number can give one photo
                 // several private originals. Reuse its existing receipt.
                 val owner=originals.firstOrNull { it.hasSharedReceipt() }
-                if(!prior || wholeGallery || owner!=null) syncOne(owner ?: originals.first())
+                syncOne(owner ?: originals.first(),recovering=if(undo) originals else emptyList())
             } catch(e:CancellationException) { throw e }
             catch(_:Exception) { failed++ }
             if(report) progress=(index+1).toFloat()/groups.size
@@ -682,15 +806,17 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         automaticMoveJob=task.takeIf { move }
     }
 
+    private fun forgetDeletions(originals:List<Item>) {
+        val edit=deletions.edit()
+        originals.forEach { edit.remove(it.digest) }
+        check(edit.commit()) { "Couldn’t update your import preferences." }
+    }
+
     internal fun recover(items:List<DeletedOriginal>) {
         importTask("Restoring to this phone",{
-            photos.recoverDeleted(items) { originals ->
-                val edit=deletions.edit()
-                originals.forEach { edit.remove(it.digest) }
-                check(edit.commit()) { "Couldn’t update your import preferences." }
-            }
+            synchronized(rollLock) { photos.recoverDeleted(items,::forgetDeletions) }
             val restored=items.mapTo(hashSetOf()) { it.item.digest }
-            if(syncRoll(photos.scan(migrate=false).filter { it.digest in restored },prior=true)>0) rollFailure()
+            if(syncRoll(photos.scan(migrate=false).filter { it.digest in restored },undo=true)>0) rollFailure()
         }) { note("Restored to Gallery.") }
     }
     internal fun purge(items:List<DeletedOriginal>) {
@@ -817,6 +943,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             }
             skipped
         }) { skipped ->
+            galleryRevision++
             if(skipped==0) note("RAW files kept in Hackmera. Old phone gallery copies cleared.")
             else problem="Some RAW copies couldn’t be verified or removed. Check your phone gallery. Your originals are safe."
         }
@@ -1007,7 +1134,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         if(!galleryPublic) return
         viewModelScope.launch(Dispatchers.IO) {
             val affected=phone.filter { it.type==MediaType.PHOTO && rotations.affected(it.rotationKey,changed) }
-            if(syncRoll(affected,prior=true)>0) rollFailure()
+            if(syncRoll(affected)>0) rollFailure()
         }
     }
 
@@ -1118,25 +1245,14 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     }
     private fun asset(name:String) = app.assets.open(name).bufferedReader().use { it.readText() }
     fun note(s: String) { messages.trySend(s) }
-    // Older versions only offered future imports. Do not silently widen
-    // that permission to private photos on a person's first launch.
-    @Volatile private var wholeGallery=prefs.getBoolean("galleryIncludesExisting",prefs.getBoolean("galleryBackfilled",false))
-    internal var earlierImportsPending by mutableStateOf(galleryPublic && !prefs.getBoolean("galleryBackfilled",false))
+    internal var earlierImportsPending by mutableStateOf(false)
         private set
-    fun setVisibility(show:Boolean) {
-        if(busy!=null || android.os.Build.VERSION.SDK_INT<29) return
-        wholeGallery=show
-        galleryPublic=show
-        earlierImportsPending=show
-        prefs.edit().putBoolean("public",show).putBoolean("galleryIncludesExisting",show)
-            .putBoolean("galleryBackfilled",false).apply()
+    fun syncPhoneGallery() {
+        if(busy!=null || !galleryPublic) return
         showGalleryFailures=false
-        if(!show) {
-            galleryFailures.forEach { galleryResult(it.item,null) }
-            return
-        }
         runTask("Updating phone gallery",{
             photos.privacy.load()
+            reconcileGallery(backfill=false)
             val items=photos.scan(migrate=false)
             val eligible=items.filter { canPublish(it) }.mapTo(hashSetOf()) { it.digest }
             galleryFailures.filter { it.item.digest !in eligible }.forEach { galleryResult(it.item,null) }
@@ -1278,17 +1394,66 @@ class Hub(private val app: Application): AndroidViewModel(app) {
     }
 
     private val volumes=VolumeTracker()
+    private val cameraGrants=CameraGrants(app,saved)
     internal val folders=FolderRequests()
-    internal fun chooseFolder():Boolean {
-        if(busy!=null || task?.isCompleted==false || !folders.begin()) return false
+    internal var phoneFolderPending by mutableStateOf(false)
+    private var attachedCard by mutableStateOf<CameraCard?>(null)
+    internal var presentedCard by mutableStateOf<String?>(null)
+        private set
+    internal var pickerCard by mutableStateOf<String?>(null)
+        private set
+    // A prior camera can be disconnected while a different one is mounting.
+    // Never offer "Reconnect" for the previous camera in that case.
+    internal val reconnectTarget get()=if(hardwareSeen) attachedCard?.grant else
+        saved?.takeIf { Uri.parse(it).cameraRootId()!=null }
+    private val deferCameraRead get()=!resumed || busy!=null || studioExport!=null || phoneFolderPending || phoneLibrary.restoring
+    internal val automaticPicker get()=attachedCard?.takeIf {
+        it.shouldAsk(presentedCard,paused) && foreground && !previewing && !deferCameraRead &&
+            pickerCard==null && !folders.pending && problem==null &&
+            softwareIdle && updates.pending==null && originalFiles.operation==null &&
+            !live.transferring && !live.syncing && !ejected && card==null && remotes==0 && startup.count==0 &&
+            appUpdates.state.let { update -> !update.installing && !update.waitingForPermission && update.progress==null }
+    }
+    internal val cameraPickerPending get()=pickerCard!=null || automaticPicker!=null
+    internal fun restorePicker(shown:String?,request:String?) {
+        presentedCard=shown
+        if(request!=null) {
+            pickerCard=request
+            folders.begin()
+        }
+    }
+    internal fun chooseFolder(automatic:CameraCard?=null):Boolean {
+        if(automatic!=null && automatic!=automaticPicker) return false
+        if(phoneFolderPending || phoneLibrary.restoring || busy!=null || task?.isCompleted==false || !folders.begin()) return false
+        pickerCard=automatic?.key ?: "" // Manual choices need no preselected attachment.
+        presentedCard=attachedCard?.key
         trace.picking()
         return true
     }
     internal fun folderResult(uri:Uri?) {
+        val expected=pickerCard?.takeIf { it.isNotEmpty() }
+        pickerCard=null
         folders.finish()
-        if(uri==null) trace.cancelled() else connect(uri)
+        if(uri==null) {
+            trace.cancelled()
+            return
+        }
+        if(uri.phoneLibraryTree()) {
+            problem="That’s the phone library. Choose the camera drive where DCIM is visible."
+            return
+        }
+        if(expected!=null) {
+            val current=attachedCard
+            if(current==null || expected!=current.key || current.volume!=uri.cameraRootId() ||
+                !mountedCameraVolume(app)?.uuid.equals(current.volume,ignoreCase=true)) {
+                problem="Choose the connected camera drive, where DCIM is visible. Leave DCIM closed."
+                return
+            }
+        }
+        connect(uri)
     }
     private var opening:Uri?=null
+    private var ejectedAddress:String?=null
     var ejected by mutableStateOf(false)
         private set
     var remotes by mutableIntStateOf(0)
@@ -1301,6 +1466,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                 installConnection=null
                 installSession++
                 cameraMounted=false
+                attachedCard=null
                 return
             }
         val address=cameraAddress(devices)
@@ -1311,7 +1477,6 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             connectionSync.observe(address,automaticImport,automaticClock,moveArmed)
             syncAddress=address
         }
-        cameraMounted=address!=null && (automaticImport || moveArmed || automaticClock) && card?.let { cameraRoot(app,it) }==true
         startup.observe(devices)
         remotes=devices.count(::isRemote)
         val native=live.observe(devices,foreground && !previewing && !paused)
@@ -1326,9 +1491,20 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             installConnection=target
         }
         trace.usb(connected,remotes>0,startup.count>0)
-        val tree=opening ?: (card?.drive as? AndroidDrive)?.tree ?: saved?.let(Uri::parse)
+        // A cancelled choice stays cancelled across resume, rotation, USB
+        // permission prompts and temporary mount changes on this attachment.
+        if(devices.none { it.deviceName==presentedCard?.substringBefore('|') }) presentedCard=null
+        val candidate=cameraGrants.attached(address,connected,sawConnection)
+        cameraMounted=candidate!=null && (automaticImport || moveArmed || automaticClock) && card?.let { cameraRoot(app,it) }==true
+        attachedCard=candidate
+        val activeTree=opening ?: (card?.drive as? AndroidDrive)?.tree
+        val switched=candidate!=null && activeTree?.cameraRootId()?.let { it!=candidate.volume }==true
+        val tree=if(switched || activeTree==null) reconnectTarget?.let(Uri::parse) else activeTree
         val state=volumes.inspect(app,tree)
-        ejected=!state.available
+        // Disconnect clears the open tree. Keep the ejected state until
+        // that drive returns or a different USB attachment takes its place.
+        ejected=!state.available || candidate==null && address!=null && ejectedAddress==address
+        ejectedAddress=address?.takeIf { ejected }
         val detached=was && !connected
         // Recheck only whether USB and the drive are both gone. Calling
         // refreshUsb here could open a drive or start another operation.
@@ -1336,38 +1512,22 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         else if(detached) removalCheck=viewModelScope.launch {
             installWatch.awaitRemoval { withContext(Dispatchers.IO) { InstallConnection.removal(app) } }
         }
-        if ((detached || ejected || state.reopen) && (card!=null || opening!=null)) disconnect(false)
+        if ((switched || detached || ejected || state.reopen) && (card!=null || opening!=null)) disconnect(false)
         if(!foreground || previewing || detached || ejected || startup.count>0) return
-        if(card==null && busy==null && connectionJob?.isActive!=true) {
-            val previous=folders.automatic(saved,paused,remoteOnly=remotes>0 && !connected) ?: return
+        if(card==null && connectionJob?.isActive!=true) {
+            val previous=folders.automatic(candidate?.grant,paused,remoteOnly=remotes>0) ?: return
             // Android can deliver the file picker's result between onStart and
             // onResume. A speculative read of a remembered (even offline) card
             // would take the task slot before the chosen file can be written.
-            if(!resumed || studioExport!=null) {
+            if(deferCameraRead) {
                 if(deferredRead?.isActive!=true) deferredRead=viewModelScope.launch {
-                    snapshotFlow { resumed && studioExport==null && busy==null }.first { it }
+                    snapshotFlow { !deferCameraRead }.first { it }
                     // Recheck the drive and permissions in case either changed.
                     refreshUsb()
                 }
                 return
             }
             connect(Uri.parse(previous),automatic=true)
-        }
-    }
-
-    private fun remember(uri: Uri, write: Boolean) {
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or (if(write) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-        runCatching { resolver.takePersistableUriPermission(uri,flags) }.onSuccess {
-            val old=saved
-            if (old!=null && old!=uri.toString()) release(Uri.parse(old))
-            saved=uri.toString()
-            prefs.edit().putString("uri",saved).apply()
-        }.onFailure { note("Connected for this session. Android may ask for the folder again.") }
-    }
-    private fun release(uri: Uri) {
-        resolver.persistedUriPermissions.filter { it.uri==uri }.forEach {
-            runCatching { resolver.releasePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                (if(it.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)) }
         }
     }
 
@@ -1390,7 +1550,10 @@ class Hub(private val app: Application): AndroidViewModel(app) {
                         val drive=AndroidDrive(resolver,uri,mount.canWrite(write))
                         val snapshot=withContext(Dispatchers.IO) { scan(drive) }
                         if (current!=epoch) return@launch
-                        if (!automatic) remember(uri,write)
+                        if(automatic || cameraGrants.remember(uri,write)) {
+                            saved=uri.toString()
+                            prefs.edit().putString("uri",saved).apply()
+                        } else note("Connected for this session. Android may ask for the folder again.")
                         paused=false
                         prefs.edit().putBoolean("paused",false).apply()
                         applyScan(snapshot)
@@ -1412,7 +1575,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         }
     }
     fun reconnect() {
-        if (saved!=null) connect(Uri.parse(saved))
+        reconnectTarget?.let { connect(Uri.parse(it)) }
     }
     private data class Scan(val value:Card,val pending:LegacyChecks.Pending?,val staged:Boolean,
         val history:LegacyChecks.History?,val result:LegacyChecks.Result?,val transfer:HybridUpdate.Phase,
@@ -1526,7 +1689,34 @@ class Hub(private val app: Application): AndroidViewModel(app) {
             merged.resumed -> note("Restored unsynced settings for this card. Review them before saving.")
         }
     }
+    internal val forgetTarget get()=if(card!=null) (card?.drive as? AndroidDrive)?.tree
+        ?.takeIf { it.cameraRootId()!=null }?.toString() else reconnectTarget?.takeIf { Uri.parse(it).cameraRootId()!=null }
+    internal val canForgetCard get()=canPreview && !phoneFolderPending && softwareIdle &&
+        updates.pending==null && card?.installing!=true && card?.restoring!=true && card?.updating!=true
+    internal fun forgetMyCharmera(expected:String) {
+        if(!canForgetCard || expected!=forgetTarget) return
+        if(!cameraGrants.forget(Uri.parse(expected))) {
+            problem="No saved permission was removed. Check this camera’s connection."
+            return
+        }
+        // This is a permission reset only. Keep drafts, films, media and backups.
+        disconnect()
+        clearGrant(expected)
+        prefs.edit().putString("uri",saved).putBoolean("paused",false).apply()
+        note("Camera access forgotten. Unplug and reconnect to grant access again.")
+    }
+
+    private fun clearGrant(uri:String) {
+        if(saved==uri) saved=null
+        // Don't reopen the picker underneath the user's finger. A fresh USB
+        // attachment or the explicit Choose camera drive action can open it.
+        presentedCard=attachedCard?.key
+        attachedCard=attachedCard?.copy(grant=null)
+        paused=false
+    }
+
     fun disconnect(manual: Boolean=true, forget: Boolean=false) {
+        val grant=if(forget) forgetTarget else null
         trace.disconnected(manual)
         live.stop()
         ++epoch
@@ -1563,10 +1753,7 @@ class Hub(private val app: Application): AndroidViewModel(app) {
         busy=if(task?.isCompleted==false) "Finishing interrupted task" else null
         settings=Preferences()
         paused=manual || paused
-        if(forget && pendingCheck==null) {
-            saved?.let { release(Uri.parse(it)) }
-            saved=null
-        }
+        if(grant!=null && pendingCheck==null && cameraGrants.forget(Uri.parse(grant))) clearGrant(grant)
         prefs.edit().putString("uri",saved).putBoolean("paused",paused).apply()
     }
     internal fun reviewSync(expected:Card,loadDraft:Boolean) {

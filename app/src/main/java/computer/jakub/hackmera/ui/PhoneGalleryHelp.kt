@@ -24,7 +24,7 @@ import computer.jakub.hackmera.Hub
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Text("Find the folder",style=MaterialTheme.typography.titleSmall)
             if(Build.VERSION.SDK_INT>=29)
-                Copy("Turn on Show in phone gallery in Hackmera. In Google Photos, go to Collections → On this device → Hackmera.")
+                Copy("In Google Photos, go to Collections → On this device → Hackmera. JPEGs and videos appear there automatically.")
             else Copy("After saving a gallery copy, open Google Photos → Collections → On this device and choose the folder you saved it in.")
             Text("Show photos on the timeline",style=MaterialTheme.typography.titleSmall)
             Copy("1. Tap your profile picture → Photos settings → Preferences → Photos view.")

@@ -20,7 +20,7 @@ internal enum class GalleryIssue(val reason:String,val remedy:String,val separat
     MOVED("The phone gallery copy has moved or been renamed.",
         "Move it back to the Hackmera folder with its original name and retry, or save a separate copy.",true),
     LINK("Hackmera can’t verify the link to the gallery copy.",
-        "Check the Hackmera folder for an existing copy. You can save a separate copy without replacing it.",true),
+        "After reinstalling, Android can block access to earlier copies. Check the Hackmera album first. Save a separate copy to sync future changes.",true),
     FULL("Your phone is out of space.","Free up phone storage and retry."),
     PERMISSION("Android blocked access to the gallery copy.",
         "Check that phone storage is available and retry. You can also save a separate copy.",true),

@@ -151,14 +151,14 @@ private fun Uri.galleryRow(video:Boolean):Boolean {
     return id>0 && ContentUris.withAppendedId(base,id)==this
 }
 
-private fun File.galleryUri(video:Boolean):Uri {
+internal fun File.galleryUri(video:Boolean):Uri {
     if(!isFile || length() !in 1..512) throw GalleryException(GalleryIssue.LINK)
     val uri=readText().toUri()
     if(!uri.galleryRow(video)) throw GalleryException(GalleryIssue.LINK)
     return uri
 }
 
-private fun galleryQuery(context:Context,uri:Uri,columns:Array<String>)=
+internal fun galleryQuery(context:Context,uri:Uri,columns:Array<String>)=
     if(Build.VERSION.SDK_INT>=30) context.contentResolver.query(uri,columns,Bundle().apply {
         putInt(MediaStore.QUERY_ARG_MATCH_PENDING,MediaStore.MATCH_INCLUDE)
         putInt(MediaStore.QUERY_ARG_MATCH_TRASHED,MediaStore.MATCH_INCLUDE)
@@ -191,7 +191,20 @@ internal fun Item.hasGalleryRow(context:Context):Boolean =
             arrayOf(MediaColumns._ID))).use { it.moveToFirst() }
     }
 
-/** Private storage remains the master. Only explicitly opted-in imports are copied to MediaStore. */
+/** Only verified gallery copies can cause a private original to move back
+ * out of Recently deleted if the user taps Restore in their gallery. */
+internal fun Item.restoredInGallery(context:Context):Boolean {
+    val receipts=galleryReceipts(checkNotNull(local?.parentFile))
+    val receipt=receipts.singleOrNull { it.isFile } ?: return false
+    val uri=receipt.galleryUri(type==MediaType.VIDEO)
+    var match=false
+    withGalleryCopy(context.cacheDir,receipts.indexOf(receipt)) { copy ->
+        match=ownedRow(context,this,copy,uri)?.pending==false
+    }
+    return match
+}
+
+/** Private originals retain exact image bytes. Share only JPEGs and movies. */
 internal fun expose(context:Context,item:Item,turns:Int,roll:Boolean=false,separate:Boolean=false,allowed:()->Boolean):Uri {
     require(item.rollEligible) { "RAW files stay in Hackmera. Use Save original to export one." }
     check(Build.VERSION.SDK_INT>=29) { "Use Save gallery copy on Android 8 or 9." }
@@ -349,6 +362,10 @@ internal fun withdrawShared(context:Context,item:Item,keep:Uri?=null,retainRecei
             if(uri==keep) continue
             item.withGalleryCopy(context.cacheDir,turns) { copy ->
                 val row=ownedRow(context,item,copy,uri)
+                // A missing row on a restored installation may belong to
+                // the previous app and be invisible under scoped storage.
+                // Keep its receipt and never claim it was safely hidden.
+                if(row==null && keep==null) throw GalleryException(GalleryIssue.LINK)
                 if(row!=null) check(context.contentResolver.delete(uri,row.where,row.values)==1)
             }
             if(!retainReceipts) check(receipt.delete())

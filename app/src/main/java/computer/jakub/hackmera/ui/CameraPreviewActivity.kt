@@ -51,6 +51,18 @@ import kotlinx.coroutines.delay
                     hub.openPreview { context.startActivity(Intent(context,CameraPreviewActivity::class.java)) }
                 }
             }
+            val target=hub.forgetTarget
+            Panel {
+                Title("Camera access")
+                Copy(when {
+                    target==null -> "Connect a camera with a remembered card to reset its access."
+                    !hub.canForgetCard -> "Finish the current task before resetting access."
+                    else -> "Ask for access again next time you connect this card. Your photos, backups, settings and other cards stay unchanged."
+                })
+                Action("Forget my Charmera",Mark.Usb,target!=null && hub.canForgetCard) {
+                    if(target!=null) hub.forgetMyCharmera(target)
+                }
+            }
             LaunchedEffect(Unit) { scroll.bringIntoView() }
         }
     }

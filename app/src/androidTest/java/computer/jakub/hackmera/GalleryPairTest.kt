@@ -77,7 +77,7 @@ import java.util.UUID
 
     private fun gallery() {
         test.setContent {
-            hub=viewModel<Hub> { Hub(app) }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme {
                 if(studio.value) Studio(hub)
                 else GalleryLibrary(hub,null,items.value,{},{studio.value=true})

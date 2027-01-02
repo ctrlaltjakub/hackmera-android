@@ -1,0 +1,149 @@
+package computer.jakub.hackmera
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+
+/** One writer per activity ViewModel. Changes arriving during a copy are
+ * coalesced into a second pass instead of cancelling the current write. */
+internal class LibrarySession(app:Application,private val hub:Hub,private val scope:CoroutineScope) {
+    private val store=LibraryStore(app)
+    private val prefs=app.getSharedPreferences("library-setup",Context.MODE_PRIVATE)
+    private val changes=Channel<Unit>(Channel.CONFLATED)
+    private var started=false
+    var restoring by mutableStateOf(false)
+        private set
+    var linked by mutableStateOf(store.folder!=null)
+        private set
+    var dismissed by mutableStateOf(prefs.getBoolean("dismissed",false))
+        private set
+    var working by mutableStateOf(false)
+        private set
+    var waiting by mutableStateOf(false)
+        private set
+    var problem by mutableStateOf<String?>(null)
+        private set
+    var status by mutableStateOf("")
+        private set
+    var restart by mutableStateOf(false)
+        private set
+    private val ready get()=hub.galleryReady && !working && !restoring && hub.busy==null && !hub.cameraPickerPending &&
+        !hub.live.transferring && !hub.live.syncing && hub.studioExport==null
+    val available get()=ready && !hub.phoneFolderPending
+    fun picker()=store.picker()
+    fun dismiss() {
+        dismissed=true
+        prefs.edit().putBoolean("dismissed",true).apply()
+    }
+
+    fun start() {
+        if(started) return
+        started=true
+        if(prefs.getBoolean("restored",false)) {
+            prefs.edit().remove("restored").apply()
+            hub.note("Library restored from Documents/Hackmera.")
+        }
+        scope.launch {
+            val stop=store.watch { requestSave() }
+            try {
+                launch {
+                    snapshotFlow {
+                        listOf(hub.phone,hub.deleted,hub.backups,hub.galleryRevision)
+                    }.collect { requestSave() }
+                }
+                for(event in changes) {
+                    if(!linked || restoring) continue
+                    delay(450)
+                    snapshotFlow { available }.first { it }
+                    while(changes.tryReceive().isSuccess) Unit
+                    if(!linked || restoring) continue
+                    waiting=false
+                    working=true
+                    status="Saving library…"
+                    try {
+                        store.sync { status=it }
+                        problem=null
+                        status="Up to date"
+                    } catch(cancelled:CancellationException) {
+                        throw cancelled
+                    } catch(e:Exception) {
+                        failed(e)
+                    } finally {
+                        working=false
+                    }
+                }
+            } finally { stop() }
+        }
+    }
+
+    fun requestSave() {
+        if(!linked || restoring) return
+        waiting=true
+        changes.trySend(Unit)
+    }
+
+    fun stopSaving() {
+        if(!available || waiting) return
+        runCatching { store.disconnect() }.onSuccess {
+            linked=false
+            problem=null
+            dismiss()
+        }.onFailure { problem="Wait for the library to finish saving, then try again." }
+    }
+
+    private fun failed(e:Exception) {
+        linked=store.folder!=null
+        status=""
+        problem=when(e) {
+            is SecurityException -> "Allow access to Documents/Hackmera again to save your library."
+            is IllegalArgumentException,is IllegalStateException -> e.message
+            else -> null
+        } ?: "Couldn’t save the library. Check free space and access to Documents/Hackmera, then retry."
+    }
+
+    fun choose(tree:Uri?) {
+        // Check before releasing the picker. A camera plugged in during
+        // this choice can wait until the library handoff is complete.
+        val canOpen=ready
+        hub.phoneFolderPending=false
+        if(tree==null) return
+        if(!LibraryStore.accepts(tree)) {
+            problem="Choose Documents or Documents/Hackmera on this phone."
+            return
+        }
+        if(!canOpen) {
+            problem="Wait for the current task to finish, then choose the folder again."
+            return
+        }
+        problem=null
+        restoring=true
+        status="Checking for a saved library…"
+        var result:LibraryResult?=null
+        hub.runTask("Opening phone library",{
+            store.connect(tree) { status=it }
+        }) { result=it }
+        scope.launch {
+            snapshotFlow { hub.busy }.first { it==null }
+            linked=store.folder!=null
+            val completed=result
+            if(completed?.restored==true) {
+                // Reload all consumers (including privacy and recipe caches)
+                // together. No new snapshot may use the pre-restore state.
+                prefs.edit().putBoolean("restored",true).apply()
+                restart=true
+            } else {
+                restoring=false
+                status=if(completed!=null) "Up to date" else ""
+                if(completed!=null) {
+                    dismiss()
+                    hub.note("Library saved in Documents/Hackmera.")
+                    requestSave()
+                } else problem="Library setup didn’t finish. Check the folder and try again."
+            }
+        }
+    }
+}

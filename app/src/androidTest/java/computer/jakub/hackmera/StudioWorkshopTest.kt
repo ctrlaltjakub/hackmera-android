@@ -44,7 +44,7 @@ import java.util.UUID
 
     @Before fun open() {
         test.setContent {
-            hub=viewModel<Hub> { Hub(app).also { it.save(other);it.save(active) } }
+            hub=viewModel<Hub> { Hub(app,enableGallery=false).also { it.save(other);it.save(active) } }
             Theme { Studio(hub) }
         }
         test.waitForIdle()

@@ -123,7 +123,7 @@ internal fun runningRelease(version:String?)=version?.let { "Hackmera $it" } ?: 
                     Glyph(Mark.Warning)
                     Title("Risk of permanent damage")
                 }
-                Copy("A wrong version can disable Photo and Video. Losing power during installation can stop your camera from starting. A backup can’t guarantee recovery.")
+                Copy("Even if your hardware is supported, this process risks making your Charmera permanently unusable. Losing power during installation can stop your camera from starting. A backup can’t guarantee recovery.")
             }
             hub.softwareNotice?.let { OtherSoftwareNotice(it,card?.pending?.isNotEmpty()==true,previous=hub.otherSoftware==null) }
             if(hub.live.offered) LiveInformation(hub)

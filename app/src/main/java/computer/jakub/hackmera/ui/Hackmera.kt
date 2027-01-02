@@ -82,12 +82,19 @@ internal val LocalGalleryChrome=staticCompositionLocalOf<GalleryChrome?> {null}
     val picker=rememberLauncherForActivityResult(StartActivityForResult()) { result ->
         hub.folderResult(if(result.resultCode==Activity.RESULT_OK) result.data?.data else null)
     }
-    val pick:()->Unit = {
-        if(hub.chooseFolder()) runCatching { picker.launch(cameraPicker(context,hub.hardwareSeen,hub.saved)) }
-            .onFailure {
-                hub.folderResult(null)
-                hub.problem="Android couldn't open the folder picker. Check that the Files app is enabled."
-            }
+    fun openPicker(automatic:CameraCard?) {
+        if(!hub.chooseFolder(automatic)) return
+        runCatching {
+            picker.launch(cameraPicker(context,hub.hardwareSeen,hub.reconnectTarget,automatic?.volume))
+        }.onFailure {
+            hub.folderResult(null)
+            hub.problem="Android couldn’t open the camera drive. Check the connection and tap Choose camera drive."
+        }
+    }
+    val pick:()->Unit={ openPicker(null) }
+    val prompt=hub.automaticPicker
+    LaunchedEffect(prompt) {
+        if(prompt!=null) openPicker(prompt)
     }
     BackHandler(tab!=Tab.CAMERA){ tab=Tab.CAMERA }
     val colors=MaterialTheme.colorScheme
@@ -396,6 +403,8 @@ internal const val RemoteToFiles="Stop recording and wait for saving to finish. 
             }
         }
         if(hub.device!=null && startupPanel(hub.device) && card==null) return@Page
+        if(device!=null && !hub.hardwareSeen && hub.remotes==0 && card==null && !required &&
+            hub.pendingCheck==null && !hub.transferPending) LibraryPanel(device,intro=true)
         if(hub.remotes>0 && hub.pendingCheck==null) {
             var opening by rememberSaveable { mutableStateOf(false) }
             val remote=if(device==null) null else rememberLauncherForActivityResult(StartActivityForResult()) { opening=false }
@@ -446,11 +455,11 @@ internal const val RemoteToFiles="Stop recording and wait for saving to finish. 
                     Title("Camera disconnected")
                     Copy("Reconnect to open your saved drive or choose a different camera.")
                 } else if(hub.hardwareSeen) {
-                    Title("Choose the camera drive")
-                    Copy("Open the drive where you can see DCIM. Tap Use this folder, then Allow. Leave DCIM closed for full access.")
+                    Title("Allow access to the camera")
+                    Copy("When you see DCIM, tap Use this folder, then Allow. Leave DCIM closed. Hackmera will remember this card.")
                 } else {
                     Title("Connect your Charmera")
-                    Copy("Leave the card inside and connect the camera with a USB-C data cable. Select the drive that contains DCIM.")
+                    Copy("Leave the card inside and plug in a USB-C data cable. The first time Android opens the card, tap Use this folder, then Allow.")
                 }
                 if(hub.live.offered) ConnectionNotice(hub)
                 if(hub.saved!=null) {
@@ -467,7 +476,7 @@ internal const val RemoteToFiles="Stop recording and wait for saving to finish. 
         } else {
             val live=hub.live.report
             val space=if(card.freeBytes!=null) sizeLabel(card.freeBytes)+" free"+
-                (card.shotsLeft?.let { " · about $it more shots"+if(card.shotsIncludeRaw) " (JPEG + RAW)" else "" } ?: "")
+                (card.shotEstimate(device?.automaticRawMove==true)?.let { " · $it" } ?: "")
                 else sizeLabel(card.mediaBytes)+" of photos and videos"
             CameraOverview(live?.let { "Hackmera ${it.version}" } ?: "Camera card",live?.battery,
                 listOf("Photos" to card.photos,"RAW" to card.raw,"Videos" to card.videos),
@@ -560,11 +569,11 @@ internal const val RemoteToFiles="Stop recording and wait for saving to finish. 
     }
     Panel {
         Title(if(hub.backups.isEmpty()) "Open a backup" else "Saved backups")
-        if(hub.backups.isNotEmpty()) Copy("Tap a backup to export it or recover media. Uninstalling Hackmera removes these private copies.")
+        if(hub.backups.isNotEmpty()) Copy("Tap a backup to export it or recover media. Before uninstalling, export important backups or check Settings → Saved library.")
         BackupRows(hub.backups.map { it.row() },open={ selected=it },
             lock={ token-> hub.backups.firstOrNull { it.token==token }?.let(hub::backupLock) },
             remove={ token-> hub.backups.firstOrNull { it.token==token }?.let(hub::removeBackup) })
-        LineAction(Mark.Photos,"Import from a ZIP","Copy verified photos and videos to your private library.") {
+        LineAction(Mark.Photos,"Import from a ZIP","Copy verified photos and videos to this phone.") {
             if(hub.busy==null) importZip.launch(arrayOf("application/zip","application/x-zip-compressed","application/octet-stream"))
         }
         LineAction(Mark.Upload,"Open a web app backup","Choose a dated folder containing backup.json.") {

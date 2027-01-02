@@ -62,7 +62,7 @@ import java.time.format.FormatStyle
 
     private fun open(items:List<Item>,firstDate:LocalDate=recent) {
         test.setContent {
-            val hub=viewModel<Hub> { Hub(app) }
+            val hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme { GalleryLibrary(hub,null,items,{},{}) }
         }
         // Capture dates are read off the UI thread after the pairing scan.
@@ -244,7 +244,7 @@ import java.time.format.FormatStyle
         val privatePhoto=photo.copy(file=photo.file.copy(path="SPIDCIM/PICT0002.JPG"))
         val entries=listOf(local,privatePhoto)
         test.setContent {
-            val hub=viewModel<Hub> { Hub(app) }
+            val hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             Theme { GalleryLibrary(hub,camera.value,entries,{},{}) }
         }
         test.onNodeWithText("Phone").assertDoesNotExist()
@@ -277,7 +277,7 @@ import java.time.format.FormatStyle
         val entries=mutableStateOf(listOf(first))
         lateinit var workshop:Hub
         test.setContent {
-            val hub=viewModel<Hub> { Hub(app) }
+            val hub=viewModel<Hub> { Hub(app,enableGallery=false) }
             workshop=hub
             Theme { GalleryLibrary(hub,null,entries.value,{},{}) }
         }

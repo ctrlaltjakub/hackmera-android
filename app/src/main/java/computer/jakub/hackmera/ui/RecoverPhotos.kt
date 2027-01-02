@@ -81,8 +81,7 @@ private fun DeletedOriginal.dates():String=buildString {
 @Composable internal fun MoveRawSetting(hub:Hub) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     Choice("Move RAWs to this phone",
-        if(hub.automaticRawMove) "On connection, verify RAWs here and remove them from the card. JPEGs stay."
-        else "Free card space after copying each RAW. JPEGs stay on the camera.",
+        "On connection, copy RAWs to the phone and delete them from the card. JPEGs stay.",
         hub.automaticRawMove,hub.busy==null) { enabled ->
         if(enabled) confirm=true else hub.allowAutomaticRawMove(false)
     }

@@ -60,6 +60,7 @@ private val flashNames = listOf("Auto","On","Off")
         SmallLabel("This phone",MaterialTheme.colorScheme.secondary)
         AppUpdatePanel(updates.state,hub.appUpdateBlock,updates::check,updates::update,updates::dismissError)
         Panel { AppearancePicker() }
+        LibraryPanel(hub)
         Panel {
             Title("When connected")
             Choice("Auto-sync gallery",
@@ -75,23 +76,15 @@ private val flashNames = listOf("Auto","On","Off")
             if(android.os.Build.VERSION.SDK_INT<29) Copy("In Gallery, open a JPEG or video and choose Save gallery copy. RAW files stay in Hackmera.")
             else {
                 val failures=hub.galleryFailures
-                Choice("Show in phone gallery",
-                    when {
-                        hub.busy=="Updating phone gallery" -> "Syncing photos and videos…"
-                        failures.size==1 -> "1 file needs attention."
-                        failures.isNotEmpty() -> "${failures.size} files need attention."
-                        hub.earlierImportsPending -> "Some photos and videos still need to sync."
-                        hub.galleryPublic -> "Photos and videos sync to the Hackmera folders. RAW files stay in the app."
-                        else -> "Add existing and new photos and videos to the Hackmera folders. RAW files stay in the app."
-                    },hub.galleryPublic,hub.busy==null) { hub.setVisibility(it) }
+                Copy("JPEGs and videos appear in your phone gallery automatically. Gallery apps may back them up online. RAW files stay in Hackmera.")
+                Copy("Deleting a synced photo or video in either gallery removes it from both. The camera and backups are unchanged.")
+                if(hub.busy=="Updating phone gallery") Copy("Syncing photos and videos…")
                 if(failures.isNotEmpty() && hub.busy!="Updating phone gallery")
                     LineAction(Mark.Warning,"Review sync issues",failures.singleOrNull()?.item?.file?.name) {
                         hub.showGalleryFailures=true
                     }
-                if(hub.earlierImportsPending && (failures.isEmpty() || hub.legacyGalleryOptIn) && hub.busy!="Updating phone gallery")
-                    QuietButton(onClick={hub.setVisibility(true)},enabled=hub.busy==null) { Text("Sync existing photos and videos") }
-                Copy(if(hub.galleryPublic) "Developed photos, rotations and deletions sync too. Turning this off leaves existing copies in place."
-                    else "Rotations and deletions also apply to synced copies. Your gallery may back them up online.")
+                if(hub.earlierImportsPending && failures.isEmpty() && hub.busy==null)
+                    QuietButton(onClick=hub::syncPhoneGallery) { Text("Retry gallery sync") }
                 if(hub.oldRawCopies) OldRawCopies(hub)
             }
             GooglePhotosHelp()
